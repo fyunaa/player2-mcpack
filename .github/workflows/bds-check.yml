@@ -1,0 +1,24 @@
+name: Test on Bedrock Dedicated Server
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  bds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Bedrock Dedicated Server
+        run: |
+          set -e
+          mkdir -p bds
+          curl -fsSL -o bds.zip https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip
+          unzip -q bds.zip -d bds
+          chmod +x bds/bedrock_server
+          ls bds
+
+      - name: Run smoke test
+        run: python3 tools/bds_check.py

@@ -933,6 +933,23 @@ export function respond(companion, player, rawText, snap) {
       }
     }
 
+    if (/\b(what do you want to do|what should we do|what shall we do|any ideas|got any ideas)\b/.test(stripped)) {
+      return finish(companion, session, ctx, pick([
+        "I'm happy making my own plans, but I wouldn't mind company. What did you have in mind?",
+        "I've always got ideas. We could go look at something interesting, or just wander and see what turns up.",
+        "Honestly? I'd like to see something new. You pick a direction and I'll follow along for a bit.",
+      ]), followUpsFor(ctx.flavor));
+    }
+
+    if (/\b(do you (like|love) me|are we friends|do you care about me|am i your friend)\b/.test(stripped)) {
+      return finish(companion, session, ctx, pick([
+        `Of course I like you, ${ctx.dimName}. You're good company.`,
+        "Yeah — I like having you around. Don't let it go to your head.",
+        "I do. You're one of the few people out here worth talking to.",
+        "We're friends. I don't say that to just anyone, you know.",
+      ]), followUpsFor(ctx.flavor));
+    }
+
     // "Do you like X" / "What do you think of X" / "Tell me about X" for any topic.
     const topicPatterns = [
       /\bwhat do you think (?:of|about)\s+(.+)$/,

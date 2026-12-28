@@ -4,7 +4,7 @@
 // machine driven by tickActivity(); persistence, needs and memory are applied by
 // Companion.finishActivity() when a handler calls finish().
 
-import { ItemStack, system, world } from "@minecraft/server";
+import { BlockPermutation, ItemStack, system, world } from "@minecraft/server";
 import { ACTIVITY_DEADLINES } from "./config.js";
 import {
   chance,
@@ -13,6 +13,7 @@ import {
   entityHead,
   getBlockSafe,
   horizDist,
+  isEntityAlive,
   randomInt,
   shortId,
   withIndefiniteArticle,
@@ -20,11 +21,18 @@ import {
 import {
   findApproachSpot,
   findRandomStandingSpot,
+  findStandingSpotNear,
+  isLavaId,
+  isPassableId,
+  isWaterId,
 } from "./movement.js";
 import { nearestHazard } from "./memory.js";
+import * as memoryLib from "./memory.js";
 import { traitOf } from "./personality.js";
 import * as dialogue from "./dialogue.js";
 import * as exploration from "./exploration.js";
+import * as crafting from "./crafting.js";
+import * as games from "./games.js";
 
 function facePoint(entity, point) {
   if (!point) return;
@@ -105,6 +113,44 @@ function findExploreTarget(comp, snap) {
   };
 }
 
+function findHuntTarget(comp, snap, dim, loc) {
+  if (!snap) return null;
+  let entities;
+  try {
+    entities = comp.entity.dimension.getEntities({
+      location: loc,
+      maxDistance: 11,
+    });
+  } catch {
+    return null;
+  }
+  let best = null;
+  for (const other of entities) {
+    if (!other || !other.isValid) continue;
+    try {
+      const id = shortId(other.typeId);
+      const drop = crafting.HUNT_DROPS[id];
+      if (!drop) continue;
+      const distance = dist3(other.location, loc);
+      if (distance > 11) continue;
+      if (hazardNear(comp, snap.dimensionId, other.location, 4) && traitOf(comp.profile, "bravery") < 5) {
+        continue;
+      }
+      if (!best || distance < best.distance) {
+        best = { entity: other, id, animal: id, drop: drop.drop, label: drop.label, distance };
+      }
+    } catch {
+      // Skip entities that vanished mid-scan.
+    }
+  }
+  void dim;
+  return best;
+}
+
+function foodCount(comp) {
+  return crafting.countMatching(comp, (typeId, id) => Boolean(crafting.HUNT_DROPS && id) && ["raw_beef", "raw_porkchop", "raw_chicken", "raw_mutton", "raw_rabbit", "raw_cod", "raw_salmon", "cooked_beef", "cooked_porkchop", "cooked_chicken", "cooked_mutton", "cooked_cod", "cooked_salmon", "cooked_rabbit", "bread"].includes(id));
+}
+
 function findGatherTarget(comp, snap) {
   const entity = comp.entity;
   const dim = entity.dimension;
@@ -113,9 +159,14 @@ function findGatherTarget(comp, snap) {
   const traits = comp.profile.traits;
   const wary = (traits.bravery ?? 5) < 6;
   const competitiveness = traits.competitiveness ?? 5;
+  const pickTier = crafting.bestToolTier(comp, "pickaxe");
 
   let best = null;
-  for (const resource of snap.resources.slice(0, 7)) {
+  for (const resource of snap.resources.slice(0, 9)) {
+    if (resource.kind === "ore" || resource.kind === "stone") {
+      const requirement = resource.kind === "stone" ? 1 : crafting.ORE_REQUIREMENTS[resource.id.includes("coal") ? "coal" : resource.id.includes("copper") ? "copper" : "iron"] || 1;
+      if (pickTier < requirement) continue;
+    }
     if (wary && hazardNear(comp, dimId, resource.center, 5)) continue;
     const spot = findApproachSpot(dim, resource, loc, 2);
     if (!spot) continue;
@@ -293,6 +344,35 @@ function startGather(comp, a, snap) {
     finish(comp, "gather", "failed", { cooldownTicks: 80 });
     return;
   }
+  const dim = comp.entity.dimension;
+  const loc = comp.entity.location;
+
+  // Hunt when food is running low and an animal is nearby.
+  if (foodCount(comp) < 2) {
+    const prey = findHuntTarget(comp, snap, dim, loc);
+    if (prey) {
+      a.data = { hunt: prey, label: prey.label };
+      a.phase = "hunting";
+      a.nextAttack = system.currentTick + 30;
+      crafting.ensureTool(comp, "sword", 1);
+      comp.navigator.navigateTo(prey.entity.location, {
+        arriveRadius: 1.8,
+        mode: "run",
+        dimId: snap.dimensionId,
+      });
+      comp.currentThought = `going after ${withIndefiniteArticle(prey.animal)}`;
+      return;
+    }
+  }
+
+  // Make sure it has a pickaxe when ores or stone are around.
+  const wantsMining = snap.resources.some(
+    (resource) => resource.kind === "stone" || resource.kind === "ore"
+  );
+  if (wantsMining && crafting.bestToolTier(comp, "pickaxe") < 2) {
+    crafting.ensureTool(comp, "pickaxe", 2);
+  }
+
   const chosen = findGatherTarget(comp, snap);
   if (!chosen) {
     finish(comp, "gather", "failed", {
@@ -317,7 +397,84 @@ function startGather(comp, a, snap) {
   comp.currentThought = `going to gather ${label}`;
 }
 
+function tickHunting(comp, a, now) {
+  const hunt = a.data.hunt;
+  const prey = hunt.entity;
+  let alive = false;
+  try {
+    alive = Boolean(prey && prey.isValid && isEntityAlive(prey));
+  } catch {
+    alive = false;
+  }
+  if (!alive) {
+    if (!a.data.settled) {
+      a.data.settled = true;
+      crafting.giveItem(comp, hunt.drop, randomInt(1, 2));
+      dialogue.sayBroadcast(comp, `Caught ${withIndefiniteArticle(hunt.animal)}. Dinner sorted.`, {
+        minGap: 20,
+      });
+      recordHunt(comp, hunt);
+      finish(comp, "gather", "complete", {
+        needs: { energy: -5, curiosity: -4 },
+        memory: { type: "hunt", text: `hunted ${withIndefiniteArticle(hunt.animal)}`, weight: 1.0 },
+        thought: "pleased with myself",
+        cooldownTicks: 200,
+      });
+    } else {
+      finish(comp, "gather", "failed", { cooldownTicks: 90 });
+    }
+    return;
+  }
+  let preyLoc;
+  try {
+    preyLoc = prey.location;
+  } catch {
+    finish(comp, "gather", "failed", { cooldownTicks: 90 });
+    return;
+  }
+  const distance = dist3(preyLoc, comp.entity.location);
+  if (distance > 16) {
+    finish(comp, "gather", "failed", { thought: "lost track of it", cooldownTicks: 100 });
+    return;
+  }
+  if (distance <= 2.4) {
+    comp.navigator.stop();
+    comp.navStatus = "idle";
+    facePoint(comp.entity, entityHead(prey));
+    if (now >= a.nextAttack) {
+      const tier = crafting.bestToolTier(comp, "sword");
+      try {
+        prey.applyDamage(3 + tier, { cause: "entityAttack", damagingEntity: comp.entity });
+      } catch {
+        // Try again next swing.
+      }
+      a.nextAttack = now + 20;
+    }
+  } else if (!comp.navigator.active || comp.navStatus === "failed" || now >= (a.nextChase || 0)) {
+    comp.navigator.navigateTo(preyLoc, {
+      arriveRadius: 1.8,
+      mode: "run",
+      dimId: comp.entity.dimension.id,
+    });
+    a.nextChase = now + 16;
+  }
+}
+
+function recordHunt(comp, hunt) {
+  try {
+    memoryLib.bumpStat(comp.memory, "gathers");
+    comp.markDirty("memory");
+  } catch {
+    // Ignore.
+  }
+  void hunt;
+}
+
 function tickGather(comp, a, snap, now) {
+  if (a.phase === "hunting") {
+    tickHunting(comp, a, now);
+    return;
+  }
   const resource = a.data.resource;
   const dim = comp.entity.dimension;
 
@@ -1355,6 +1512,978 @@ function tickSleep(comp, a, snap, now) {
 }
 
 // ---------------------------------------------------------------------------
+// Building from blueprints
+// ---------------------------------------------------------------------------
+
+function findBuildSite(comp, blueprint) {
+  const dim = comp.entity.dimension;
+  const loc = comp.entity.location;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const stand = findRandomStandingSpot(dim, loc, 1.5, 4.0, {
+      tries: 6,
+      avoid: (position) => hazardNear(comp, dim.id, position, 4),
+    });
+    if (!stand) continue;
+    const angle = (attempt / 10) * Math.PI * 2 + Math.random() * 0.7;
+    const offset = 2.4 + Math.random() * 1.2;
+    const wanted = {
+      x: stand.x + Math.cos(angle) * offset,
+      y: stand.y,
+      z: stand.z + Math.sin(angle) * offset,
+    };
+    const siteSpot = findStandingSpotNear(dim, wanted, 1);
+    if (!siteSpot) continue;
+    const baseX = Math.floor(siteSpot.x);
+    const baseY = Math.floor(siteSpot.y);
+    const baseZ = Math.floor(siteSpot.z);
+    const standX = Math.floor(stand.x);
+    const standY = Math.floor(stand.y);
+    const standZ = Math.floor(stand.z);
+    let ok = true;
+    for (const cell of blueprint.cells) {
+      const cx = baseX + cell.dx;
+      const cy = baseY + cell.dy - 1;
+      const cz = baseZ + cell.dz;
+      // Never build into the space the companion is standing in.
+      if (cx === standX && cz === standZ && cy >= standY && cy <= standY + 1) {
+        ok = false;
+        break;
+      }
+      const block = getBlockSafe(dim, cx, cy, cz);
+      if (!block) {
+        ok = false;
+        break;
+      }
+      const id = shortId(block.typeId);
+      if (isWaterId(id) || (id !== "air" && id !== "cave_air" && !isPassableId(id))) {
+        ok = false;
+        break;
+      }
+      if (cell.kind === "block" && cell.dy === 1) {
+        const support = getBlockSafe(dim, cx, cy - 1, cz);
+        if (!support) {
+          ok = false;
+          break;
+        }
+        const supportId = shortId(support.typeId);
+        if (isPassableId(supportId) || isWaterId(supportId) || isLavaId(supportId)) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (!ok) continue;
+    const below = getBlockSafe(dim, baseX, baseY - 1, baseZ);
+    if (!below) continue;
+    const belowId = shortId(below.typeId);
+    if (!belowId || isPassableId(belowId) || isWaterId(belowId) || isLavaId(belowId)) continue;
+    return { x: baseX, y: baseY, z: baseZ };
+  }
+  return null;
+}
+
+function finishBuild(comp, a, snap, partial) {
+  const blueprint = a.data.blueprint;
+  const label = blueprint.label;
+  const playerNear =
+    snap && snap.nearestPlayer && snap.nearestDist <= 14 ? snap.nearestPlayer : null;
+  let dimId = "minecraft:overworld";
+  let loc = comp.entity.location;
+  try {
+    dimId = comp.entity.dimension.id;
+    loc = comp.entity.location;
+  } catch {
+    // Defaults are fine.
+  }
+  if (partial) {
+    finish(comp, "build", "failed", {
+      thought: "ran out of materials partway",
+      memory: { type: "build", text: `started ${label} but ran out of materials`, weight: 0.6 },
+      cooldownTicks: 160,
+    });
+    return;
+  }
+  if (playerNear) {
+    memoryLib.recordEvent(
+      comp.memory,
+      "build",
+      `built ${label} while ${playerNear.name} kept me company`,
+      { weight: 1.6 }
+    );
+    memoryLib.adjustBond(comp.memory, 4);
+    comp.markDirty("memory");
+  }
+  dialogue.sayBroadcast(comp, dialogue.buildDoneLine(comp, label, playerNear ? playerNear.name : null), {
+    minGap: 20,
+  });
+  finish(comp, "build", "complete", {
+    needs: { energy: -6, curiosity: -8 },
+    memory: { type: "build", text: `built ${label}`, weight: 1.5 },
+    place: { kind: "build", label, dimId, loc },
+    stat: "builds",
+    thought: `proud of ${label}`,
+    cooldownTicks: 460,
+  });
+}
+
+function startBuild(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "build", "failed", { cooldownTicks: 100 });
+    return;
+  }
+  const blueprint = crafting.chooseBlueprint(comp);
+  if (!blueprint) {
+    finish(comp, "build", "failed", {
+      thought: "nothing I can build with what I've got",
+      cooldownTicks: 180,
+    });
+    return;
+  }
+  if (blueprint.kind === "campfire") {
+    if (!crafting.craftCampfire(comp)) {
+      finish(comp, "build", "failed", {
+        thought: "missing something for a campfire",
+        cooldownTicks: 180,
+      });
+      return;
+    }
+  } else {
+    if (blueprint.kind === "lookout" && crafting.countItem(comp, "minecraft:torch") < 1) {
+      crafting.ensureTorches(comp, 1);
+    }
+    let guard = 0;
+    while (
+      crafting.plankCount(comp) + crafting.cobbleCount(comp) < blueprint.needBlocks &&
+      guard < 6
+    ) {
+      if (!crafting.craftPlanks(comp)) break;
+      guard++;
+    }
+    if (crafting.plankCount(comp) + crafting.cobbleCount(comp) < blueprint.needBlocks) {
+      finish(comp, "build", "failed", {
+        thought: "not enough building material after all",
+        cooldownTicks: 160,
+      });
+      return;
+    }
+  }
+  const site = findBuildSite(comp, blueprint);
+  if (!site) {
+    finish(comp, "build", "failed", {
+      thought: "no good spot to build here",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  a.data = { blueprint, site, placed: 0 };
+  a.phase = "working";
+  a.nextPlaceTick = system.currentTick + 12;
+  comp.currentThought = `building ${blueprint.label}`;
+  if (snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.35)) {
+    dialogue.sayBroadcast(comp, dialogue.buildStartLine(comp, blueprint.label));
+  }
+}
+
+function tickBuild(comp, a, snap, now) {
+  if (now < a.nextPlaceTick) return;
+  const cells = a.data.blueprint.cells;
+  const dim = comp.entity.dimension;
+  while (a.data.placed < cells.length) {
+    const cell = cells[a.data.placed];
+    const pos = {
+      x: a.data.site.x + cell.dx,
+      y: a.data.site.y + cell.dy - 1,
+      z: a.data.site.z + cell.dz,
+    };
+    const block = getBlockSafe(dim, pos.x, pos.y, pos.z);
+    if (!block) break;
+    let itemId = null;
+    let placeType = null;
+    if (cell.kind === "block") {
+      itemId = crafting.chooseBuildingItem(comp);
+      if (!itemId) break;
+      placeType = itemId;
+    } else if (cell.kind === "torch") {
+      if (crafting.countItem(comp, "minecraft:torch") < 1) {
+        a.data.placed++;
+        continue;
+      }
+      itemId = "minecraft:torch";
+      placeType = itemId;
+    } else if (cell.kind === "campfire") {
+      if (crafting.countItem(comp, "minecraft:campfire") < 1) {
+        a.data.placed++;
+        continue;
+      }
+      itemId = "minecraft:campfire";
+      placeType = itemId;
+    }
+    if (!itemId || !placeType) break;
+    const existingId = shortId(block.typeId);
+    if (existingId !== "air" && existingId !== "cave_air" && !isPassableId(existingId)) break;
+    if (a.data.placed >= 0) {
+      // Torches need support; only place when a block is underneath.
+      if (cell.kind === "torch") {
+        const below = getBlockSafe(dim, pos.x, pos.y - 1, pos.z);
+        if (!below || isPassableId(shortId(below.typeId))) {
+          a.data.placed++;
+          continue;
+        }
+      }
+    }
+    if (crafting.takeItem(comp, itemId, 1) < 1) break;
+    try {
+      block.setType(placeType);
+    } catch {
+      crafting.giveItem(comp, itemId, 1);
+      break;
+    }
+    a.data.placed++;
+    a.nextPlaceTick = now + 9;
+    facePoint(comp.entity, { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 });
+    try {
+      dim.playSound(cell.kind === "block" ? "dig.wood" : "dig.stone", {
+        x: pos.x + 0.5,
+        y: pos.y + 0.5,
+        z: pos.z + 0.5,
+      }, { volume: 0.7, pitch: 0.9 + Math.random() * 0.2 });
+    } catch {
+      // Sound is cosmetic.
+    }
+    if (a.data.placed >= cells.length) {
+      finishBuild(comp, a, snap, false);
+      return;
+    }
+    return;
+  }
+  if (a.data.placed >= 2) {
+    finishBuild(comp, a, snap, true);
+  } else {
+    finish(comp, "build", "failed", {
+      thought: "couldn't make a start on that build",
+      cooldownTicks: 120,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Farming at home
+// ---------------------------------------------------------------------------
+
+const CROPS = Object.freeze({
+  wheat: { seed: "minecraft:wheat_seeds", produce: "minecraft:wheat" },
+  carrots: { seed: "minecraft:carrot", produce: "minecraft:carrot" },
+  potatoes: { seed: "minecraft:potato", produce: "minecraft:potato" },
+  beetroots: { seed: "minecraft:beetroot_seeds", produce: "minecraft:beetroot" },
+});
+
+function scanFarmBlocks(dim, center, radius) {
+  const crops = [];
+  const farmland = [];
+  const soil = [];
+  const bx = Math.floor(center.x);
+  const by = Math.floor(center.y);
+  const bz = Math.floor(center.z);
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dy = -2; dy <= 3; dy++) {
+        const x = bx + dx;
+        const y = by + dy;
+        const z = bz + dz;
+        const block = getBlockSafe(dim, x, y, z);
+        if (!block) continue;
+        const id = shortId(block.typeId);
+        if (CROPS[id]) {
+          let growth = 7;
+          try {
+            const value = block.permutation.getState("growth");
+            if (Number.isFinite(Number(value))) growth = Number(value);
+          } catch {
+            growth = 7;
+          }
+          crops.push({ x, y, z, id, growth, block });
+        } else if (id === "farmland") {
+          farmland.push({ x, y, z, block });
+        } else if (!crops.length && (id === "grass_block" || id === "dirt")) {
+          const above = getBlockSafe(dim, x, y + 1, z);
+          if (above && isPassableId(shortId(above.typeId))) soil.push({ x, y, z });
+        }
+      }
+    }
+  }
+  return { crops, farmland, soil };
+}
+
+function farmWorkStep(comp, a, now) {
+  const dim = comp.entity.dimension;
+  const home = comp.memory.home;
+  if (!home) return false;
+  const plot = scanFarmBlocks(dim, home, 5);
+
+  const mature = plot.crops.find((crop) => crop.growth >= 7);
+  if (mature) {
+    const info = CROPS[mature.id];
+    try {
+      mature.block.setType("minecraft:air");
+    } catch {
+      return true;
+    }
+    crafting.giveItem(comp, info.produce, randomInt(1, 3));
+    if (mature.id === "wheat" || mature.id === "beetroots") {
+      crafting.giveItem(comp, info.seed, randomInt(1, 2));
+    }
+    memoryLib.bumpStat(comp.memory, "farms");
+    comp.markDirty("memory");
+    a.data.harvested++;
+    if (crafting.countItem(comp, info.seed) > 0) {
+      crafting.takeItem(comp, info.seed, 1);
+      try {
+        mature.block.setType(`minecraft:${mature.id}`);
+      } catch {
+        // The harvested item still counts.
+      }
+    }
+    return true;
+  }
+
+  if (crafting.countItem(comp, "minecraft:wheat_seeds") > 0) {
+    for (const tile of plot.farmland.slice(0, 12)) {
+      const above = getBlockSafe(dim, tile.x, tile.y + 1, tile.z);
+      if (!above) continue;
+      const id = shortId(above.typeId);
+      if (id !== "air" && id !== "cave_air") continue;
+      if (crafting.takeItem(comp, "minecraft:wheat_seeds", 1) < 1) break;
+      try {
+        above.setType("minecraft:wheat");
+        a.data.planted++;
+        return true;
+      } catch {
+        crafting.giveItem(comp, "minecraft:wheat_seeds", 1);
+        break;
+      }
+    }
+  }
+
+  if (
+    plot.farmland.length < 2 &&
+    plot.crops.length < 2 &&
+    crafting.bestToolTier(comp, "hoe") >= 1
+  ) {
+    for (const tile of plot.soil.slice(0, 8)) {
+      const block = getBlockSafe(dim, tile.x, tile.y, tile.z);
+      const above = getBlockSafe(dim, tile.x, tile.y + 1, tile.z);
+      if (!block || !above) continue;
+      try {
+        if (shortId(above.typeId) !== "air") above.setType("minecraft:air");
+        block.setType("minecraft:farmland");
+        a.data.tilled++;
+        try {
+          dim.playSound("use.gravel", { x: tile.x + 0.5, y: tile.y + 1, z: tile.z + 0.5 }, { volume: 0.6 });
+        } catch {
+          // Sound is cosmetic.
+        }
+        return true;
+      } catch {
+        // Try another spot on the next step.
+      }
+    }
+  }
+
+  let watered = 0;
+  for (const tile of plot.farmland.slice(0, 6)) {
+    try {
+      const states = tile.block.permutation.getAllStates();
+      if (states && Number(states.moisture ?? 7) < 7) {
+        tile.block.setPermutation(
+          BlockPermutation.resolve("minecraft:farmland", { ...states, moisture: 7 })
+        );
+        watered++;
+      }
+    } catch {
+      // Ignore a stubborn block.
+    }
+  }
+  if (watered > 0) {
+    a.data.watered++;
+    try {
+      dim.playSound("bucket.fill_water", { x: home.x, y: home.y, z: home.z }, { volume: 0.5 });
+    } catch {
+      // Sound is cosmetic.
+    }
+    return true;
+  }
+  void now;
+  return false;
+}
+
+function startFarm(comp, a, snap) {
+  const entity = comp.entity;
+  const dim = entity.dimension;
+  const home = comp.memory ? comp.memory.home : null;
+  if (!home || home.dim !== dim.id) {
+    finish(comp, "farm", "failed", {
+      thought: "I don't have a home to farm around yet",
+      cooldownTicks: 160,
+    });
+    return;
+  }
+  const homeDist = horizDist(home, entity.location);
+  if (homeDist > 28) {
+    finish(comp, "farm", "failed", {
+      thought: "my patch is too far away right now",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  crafting.ensureTool(comp, "hoe", 1);
+  const plot = scanFarmBlocks(dim, home, 5);
+  const hasSeeds = crafting.countItem(comp, "minecraft:wheat_seeds") > 0;
+  const hasHoe = crafting.bestToolTier(comp, "hoe") >= 1;
+  if (
+    plot.crops.length === 0 &&
+    plot.farmland.length === 0 &&
+    !(hasSeeds && hasHoe && plot.soil.length > 0)
+  ) {
+    finish(comp, "farm", "failed", {
+      thought: "nothing to tend at home yet",
+      cooldownTicks: 180,
+    });
+    return;
+  }
+  const spot =
+    findStandingSpotNear(dim, { x: home.x, y: home.y, z: home.z }, 2) ||
+    findStandingSpotNear(dim, entity.location, 2) || { x: home.x, y: home.y, z: home.z };
+  a.data = { harvested: 0, planted: 0, tilled: 0, watered: 0, steps: 0, emptyScans: 0 };
+  a.phase = "traveling";
+  a.nextWork = 0;
+  comp.navigator.navigateTo(spot, { arriveRadius: 1.8, mode: "walk", dimId: dim.id });
+  comp.currentThought = homeDist > 3 ? "heading home to tend the farm" : "tending the farm";
+  if (snap && snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.3)) {
+    dialogue.sayBroadcast(comp, dialogue.farmLine(comp));
+  }
+}
+
+function tickFarm(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived" || now - a.startedAt > 140) {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "working";
+      a.nextWork = now + 10;
+    } else if (comp.navStatus === "failed") {
+      a.phase = "working";
+      a.nextWork = now + 10;
+    }
+    return;
+  }
+  if (now < a.nextWork) return;
+  if (a.data.steps >= 12 || now - a.startedAt > 360) {
+    const didWork =
+      a.data.harvested + a.data.planted + a.data.tilled + a.data.watered > 0;
+    if (!didWork) {
+      finish(comp, "farm", "failed", {
+        thought: "the farm didn't need me today",
+        cooldownTicks: 200,
+      });
+      return;
+    }
+    const parts = [];
+    if (a.data.harvested > 0) parts.push(`brought in ${a.data.harvested} harvest${a.data.harvested > 1 ? "s" : ""}`);
+    if (a.data.planted > 0) parts.push("planted seeds");
+    if (a.data.tilled > 0) parts.push("broke new ground");
+    if (a.data.watered > 0) parts.push("watered the beds");
+    dialogue.sayBroadcast(comp, dialogue.farmLine(comp), { minGap: 25 });
+    finish(comp, "farm", "complete", {
+      needs: { energy: -4, curiosity: -5 },
+      memory: {
+        type: "farm",
+        text: `tended the farm at home${parts.length ? ` — ${parts.join(", ")}` : ""}`,
+        weight: 1.1,
+      },
+      place: {
+        kind: "farm",
+        label: "the farm at home",
+        dimId: comp.entity.dimension.id,
+        loc: comp.entity.location,
+      },
+      thought: "glad I checked on the farm",
+      cooldownTicks: 360 + randomInt(0, 60),
+    });
+    return;
+  }
+  a.data.steps++;
+  a.nextWork = now + 12;
+  const worked = farmWorkStep(comp, a, now);
+  if (!worked) {
+    a.data.emptyScans++;
+    if (a.data.emptyScans >= 2) a.data.steps = 12;
+  }
+  void snap;
+}
+
+// ---------------------------------------------------------------------------
+// Fishing
+// ---------------------------------------------------------------------------
+
+const FISH_LOOT_COMMON = ["minecraft:cod", "minecraft:salmon"];
+const FISH_LOOT_OTHER = ["minecraft:pufferfish", "minecraft:tropical_fish"];
+const FISH_LOOT_JUNK = ["minecraft:kelp", "minecraft:leather", "minecraft:bowl", "minecraft:string", "minecraft:stick"];
+const FISH_LOOT_TREASURE = ["minecraft:name_tag", "minecraft:iron_nugget"];
+
+function fishingLoot() {
+  const roll = Math.random();
+  if (roll < 0.58) return pickOf(FISH_LOOT_COMMON);
+  if (roll < 0.74) return pickOf(FISH_LOOT_OTHER);
+  if (roll < 0.92) return pickOf(FISH_LOOT_JUNK);
+  return pickOf(FISH_LOOT_TREASURE);
+}
+
+function pickOf(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function startFish(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "fish", "failed", { cooldownTicks: 80 });
+    return;
+  }
+  const map = exploration.getExploreMap(comp, snap);
+  const spots = map && map.waterSpots ? map.waterSpots : [];
+  if (spots.length === 0) {
+    finish(comp, "fish", "failed", {
+      thought: "no water close enough to fish in",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  let chosen = spots[0];
+  let bestWeight = -1;
+  for (const spot of spots) {
+    let weight = 0;
+    for (const place of comp.memory.places || []) {
+      if (place.kind === "fishing_spot" && horizDist(place, spot.water) <= 4) {
+        weight = Math.max(weight, place.count || 1);
+      }
+    }
+    if (weight > bestWeight) {
+      bestWeight = weight;
+      chosen = spot;
+    }
+  }
+  a.data = { spot: chosen.spot, water: chosen.water, lookAt: chosen.lookAt, weight: bestWeight };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(chosen.spot, {
+    arriveRadius: 1.3,
+    mode: "walk",
+    dimId: snap.dimensionId,
+  });
+  comp.currentThought = "going to find a quiet spot to fish";
+}
+
+function tickFish(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "casting";
+      a.castUntil = now + randomInt(70, 130);
+      facePoint(comp.entity, a.data.lookAt);
+      comp.currentThought = "fishing";
+      try {
+        comp.entity.playAnimation("animation.player2.greet");
+      } catch {
+        // The gesture is optional.
+      }
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "fish", "failed", {
+        thought: "couldn't get to the water's edge",
+        cooldownTicks: 120,
+      });
+    }
+    return;
+  }
+  facePoint(comp.entity, a.data.lookAt);
+  if (now < a.castUntil) return;
+
+  const traits = comp.profile.traits;
+  const chanceBase =
+    0.55 +
+    (traits.playfulness ?? 5) * 0.02 +
+    (snap && snap.weather === "Rain" ? 0.1 : 0) +
+    (snap && snap.isNight ? -0.05 : 0) +
+    Math.min(a.data.weight || 0, 5) * 0.02;
+  memoryLib.recordPlace(
+    comp.memory,
+    comp.entity.dimension.id,
+    a.data.spot,
+    "fishing_spot",
+    "a quiet fishing spot"
+  );
+  comp.markDirty("memory");
+  if (Math.random() > chanceBase) {
+    dialogue.sayBroadcast(comp, dialogue.fishMissLine(comp), { minGap: 20 });
+    finish(comp, "fish", "complete", {
+      needs: { energy: -3, curiosity: -3 },
+      memory: { type: "fish", text: "fished for a while but nothing bit", weight: 0.4 },
+      thought: "better luck next cast",
+      cooldownTicks: 220,
+    });
+    return;
+  }
+  const loot = fishingLoot();
+  crafting.giveItem(comp, loot, 1);
+  const itemLabel = shortId(loot).replace(/_/g, " ");
+  const isFish = FISH_LOOT_COMMON.includes(loot) || FISH_LOOT_OTHER.includes(loot);
+  if (isFish) {
+    memoryLib.addPreference(comp.memory, "fish", shortId(loot));
+    memoryLib.bumpStat(comp.memory, "fishCaught");
+    comp.markDirty("memory");
+    dialogue.sayBroadcast(comp, dialogue.fishCatchLine(comp, itemLabel), { minGap: 10 });
+  } else if (FISH_LOOT_TREASURE.includes(loot)) {
+    dialogue.sayBroadcast(comp, dialogue.fishSpecialLine(comp, itemLabel), { minGap: 10 });
+  } else {
+    dialogue.sayBroadcast(comp, dialogue.fishSpecialLine(comp, itemLabel), { minGap: 10 });
+  }
+  finish(comp, "fish", "complete", {
+    needs: { energy: -3, curiosity: -8 },
+    memory: { type: "fish", text: isFish ? `caught a ${itemLabel}` : `fished up ${itemLabel}`, weight: 0.9 },
+    thought: isFish ? "not a bad catch" : "well, that's something",
+    cooldownTicks: 300,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Games: races, hide-and-seek and shared expeditions
+// ---------------------------------------------------------------------------
+
+function startGame(comp, a, snap) {
+  const now = system.currentTick;
+  const type = a.data.gameType || games.pickGameType(comp);
+  let player = null;
+  if (a.data.playerId) {
+    player = resolvePlayerById(a.data.playerId);
+  } else if (snap && snap.nearestPlayer && snap.nearestDist <= 14) {
+    player = snap.nearestPlayer;
+  }
+  if (!player || !player.isValid) {
+    finish(comp, "game", "failed", {
+      thought: "nobody around to play with",
+      cooldownTicks: 160,
+    });
+    return;
+  }
+  let pLoc;
+  let pDim;
+  try {
+    pLoc = player.location;
+    pDim = player.dimension.id;
+  } catch {
+    finish(comp, "game", "failed", { cooldownTicks: 160 });
+    return;
+  }
+  if (pDim !== comp.entity.dimension.id) {
+    finish(comp, "game", "failed", { cooldownTicks: 160 });
+    return;
+  }
+  a.data.playerId = player.id;
+  a.data.partnerName = player.name || "friend";
+  a.data.gameType = type;
+
+  if (type === "race") {
+    const finishSpot = games.findRaceFinish(comp, player);
+    if (!finishSpot) {
+      finish(comp, "game", "failed", {
+        thought: "couldn't find a fair finish line",
+        cooldownTicks: 120,
+      });
+      return;
+    }
+    a.data.phase = "countdown";
+    a.data.finish = finishSpot;
+    a.data.goAt = now + 50;
+    comp.navigator.stop();
+    comp.navStatus = "idle";
+    facePoint(comp.entity, finishSpot.spot);
+    dialogue.sendTo(comp, dialogue.raceIntroLine(comp), player);
+    comp.currentThought = `racing ${player.name}`;
+    return;
+  }
+
+  if (type === "hide") {
+    const role = Math.random() < 0.5 ? "seeker" : "hider";
+    a.data.role = role;
+    if (role === "seeker") {
+      a.data.phase = "countdown";
+      a.data.goAt = now + 60;
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      facePoint(comp.entity, entityHead(player));
+      dialogue.sendTo(comp, dialogue.hideSeekIntroLine(comp, "seeker"), player);
+      comp.currentThought = `counting for hide-and-seek`;
+      return;
+    }
+    const spot = games.findHidingSpot(comp);
+    if (!spot) {
+      finish(comp, "game", "failed", {
+        thought: "no good hiding spots around",
+        cooldownTicks: 120,
+      });
+      return;
+    }
+    a.data.phase = "to-hide";
+    a.data.hideSpot = spot;
+    comp.navigator.navigateTo(spot, {
+      arriveRadius: 0.9,
+      mode: "run",
+      dimId: comp.entity.dimension.id,
+    });
+    dialogue.sendTo(comp, dialogue.hideSeekIntroLine(comp, "hider"), player);
+    comp.currentThought = "finding a hiding spot";
+    return;
+  }
+
+  // Expedition
+  a.data.phase = "expedition";
+  a.data.endAt = now + randomInt(240, 340);
+  a.data.nextTorch = 0;
+  a.data.nextFollow = 0;
+  dialogue.sendTo(comp, dialogue.expeditionStartLine(comp, player.name || "friend"), player);
+  comp.currentThought = `out exploring with ${player.name}`;
+  void pLoc;
+}
+
+function cancelGame(comp, kid) {
+  finish(comp, "game", "failed", {
+    thought: "the game fizzled out",
+    cooldownTicks: 140,
+  });
+  void kid;
+}
+
+function tickGame(comp, a, snap, now) {
+  const player = resolvePlayerById(a.data.playerId);
+  if (!player) {
+    cancelGame(comp, "gone");
+    return;
+  }
+  let pLoc;
+  let pDim;
+  try {
+    pLoc = player.location;
+    pDim = player.dimension.id;
+  } catch {
+    cancelGame(comp, "gone");
+    return;
+  }
+  const dimId = comp.entity.dimension.id;
+  if (pDim !== dimId) {
+    cancelGame(comp, "dim");
+    return;
+  }
+  const ownLoc = comp.entity.location;
+  const type = a.data.gameType;
+
+  if (type === "race") {
+    if (a.data.phase === "countdown") {
+      facePoint(comp.entity, a.data.finish.spot);
+      if (now >= a.data.goAt) {
+        a.data.phase = "racing";
+        comp.navigator.navigateTo(a.data.finish.spot, {
+          arriveRadius: 1.8,
+          mode: "run",
+          dimId,
+        });
+      }
+      return;
+    }
+    const playerWon = horizDist(pLoc, a.data.finish.spot) <= 2.4;
+    const companionWon = comp.navStatus === "arrived";
+    if (!playerWon && !companionWon) {
+      if (comp.navStatus === "failed") {
+        dialogue.sendTo(comp, dialogue.raceLoseLine(comp, a.data.partnerName), player);
+        games.recordGameResult(comp, "race", a.data.partnerName, "lost");
+        finish(comp, "game", "complete", {
+          needs: { energy: -6, social: -8 },
+          thought: "you win this one",
+          cooldownTicks: 380,
+        });
+        return;
+      }
+      if (dist3(pLoc, ownLoc) > 34 || now - a.startedAt > 360) {
+        cancelGame(comp, "time");
+      }
+      return;
+    }
+    if (companionWon && !playerWon) {
+      dialogue.sendTo(comp, dialogue.raceWinLine(comp, a.data.partnerName), player);
+      games.recordGameResult(comp, "race", a.data.partnerName, "won");
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      finish(comp, "game", "complete", {
+        needs: { energy: -6, social: -10 },
+        thought: "won the race",
+        cooldownTicks: 420,
+      });
+    } else {
+      dialogue.sendTo(comp, dialogue.raceLoseLine(comp, a.data.partnerName), player);
+      games.recordGameResult(comp, "race", a.data.partnerName, "lost");
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      finish(comp, "game", "complete", {
+        needs: { energy: -6, social: -8 },
+        thought: "good race, even if I lost",
+        cooldownTicks: 380,
+      });
+    }
+    return;
+  }
+
+  if (type === "hide") {
+    if (a.data.role === "seeker") {
+      if (a.data.phase === "countdown") {
+        facePoint(comp.entity, entityHead(player));
+        if (now >= a.data.goAt) {
+          a.data.phase = "seeking";
+          a.data.seekStart = now;
+          comp.currentThought = `looking for ${player.name}`;
+        }
+        return;
+      }
+      const distance = dist3(pLoc, ownLoc);
+      if (distance <= 2.8) {
+        dialogue.sendTo(comp, dialogue.hideSeekFoundLine(comp, false), player);
+        games.recordGameResult(comp, "hide", a.data.partnerName, "won");
+        comp.navigator.stop();
+        comp.navStatus = "idle";
+        finish(comp, "game", "complete", {
+          needs: { energy: -5, social: -8 },
+          thought: "found them!",
+          cooldownTicks: 400,
+        });
+        return;
+      }
+      if (now - a.data.seekStart > 280) {
+        dialogue.sendTo(comp, dialogue.hideSeekGiveUpLine(comp, "seeker"), player);
+        games.recordGameResult(comp, "hide", a.data.partnerName, "lost");
+        comp.navigator.stop();
+        comp.navStatus = "idle";
+        finish(comp, "game", "complete", {
+          needs: { energy: -4, social: -6 },
+          thought: "you win at hiding",
+          cooldownTicks: 360,
+        });
+        return;
+      }
+      if (!comp.navigator.active || now >= (a.data.nextFollow || 0)) {
+        comp.navigator.navigateTo(pLoc, {
+          arriveRadius: 2.2,
+          mode: "run",
+          dimId,
+        });
+        a.data.nextFollow = now + 18;
+      }
+      return;
+    }
+
+    // Hider
+    if (a.data.phase === "to-hide") {
+      if (comp.navStatus === "arrived") {
+        comp.navigator.stop();
+        comp.navStatus = "idle";
+        a.data.phase = "hiding";
+        a.data.hideUntil = now + 280;
+        a.data.nextHint = now + 60;
+        comp.currentThought = "hiding";
+      } else if (comp.navStatus === "failed") {
+        cancelGame(comp, "hide");
+      }
+      return;
+    }
+    const distance = dist3(pLoc, ownLoc);
+    if (distance <= 2.6) {
+      dialogue.sendTo(comp, dialogue.hideSeekFoundLine(comp, true), player);
+      games.recordGameResult(comp, "hide", a.data.partnerName, "found");
+      finish(comp, "game", "complete", {
+        needs: { energy: -2, social: -8 },
+        thought: "found me fair and square",
+        cooldownTicks: 380,
+      });
+      return;
+    }
+    if (now >= a.data.hideUntil) {
+      dialogue.sendTo(comp, dialogue.hideSeekGiveUpLine(comp, "hider"), player);
+      games.recordGameResult(comp, "hide", a.data.partnerName, "won");
+      finish(comp, "game", "complete", {
+        needs: { energy: -2, social: -8 },
+        thought: "I win at hiding",
+        cooldownTicks: 380,
+      });
+      return;
+    }
+    if (now >= (a.data.nextHint || 0)) {
+      dialogue.sendTo(comp, games.hideHint(distance), player);
+      a.data.nextHint = now + 70;
+      facePoint(comp.entity, entityHead(player));
+    }
+    return;
+  }
+
+  // Expedition: stay with the player, light the way, keep watch.
+  const distance = dist3(pLoc, ownLoc);
+  if (distance > 26) {
+    games.recordGameResult(comp, "expedition", a.data.partnerName, "played");
+    finish(comp, "game", "failed", {
+      thought: "lost the trail",
+      cooldownTicks: 160,
+    });
+    return;
+  }
+  if (distance > 4.5) {
+    if (!comp.navigator.active || now >= (a.data.nextFollow || 0)) {
+      comp.navigator.navigateTo(pLoc, {
+        arriveRadius: 3.2,
+        mode: distance > 9 ? "run" : "walk",
+        dimId,
+      });
+      a.data.nextFollow = now + 20;
+    }
+  } else if (comp.navigator.active) {
+    comp.navigator.stop();
+    comp.navStatus = "idle";
+  }
+  if (distance <= 6) facePoint(comp.entity, entityHead(player));
+  if (now >= (a.data.nextTorch || 0)) {
+    a.data.nextTorch = now + 70;
+    const dark = Boolean(snap && (snap.isNight || snap.feetId === "air" || snap.feetId === "cave_air"));
+    if (dark && crafting.countItem(comp, "minecraft:torch") > 0) {
+      const spot = {
+        x: Math.floor(ownLoc.x),
+        y: Math.floor(ownLoc.y),
+        z: Math.floor(ownLoc.z),
+      };
+      if (exploration.placeTorch(comp, spot)) {
+        dialogue.sayBroadcast(comp, dialogue.expeditionLine(comp), { minGap: 50 });
+      }
+    }
+  }
+  if (now >= a.data.endAt) {
+    memoryLib.adjustBond(comp.memory, 5);
+    games.recordGameResult(comp, "expedition", a.data.partnerName, "played");
+    finish(comp, "game", "complete", {
+      needs: { energy: -7, social: -20, curiosity: -20 },
+      memory: {
+        type: "expedition",
+        text: `went on an expedition with ${a.data.partnerName}`,
+        weight: 1.5,
+      },
+      stat: "expeditions",
+      thought: "that was a good walk",
+      cooldownTicks: 460,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -1372,6 +2501,10 @@ const TICKERS = Object.freeze({
   wander_base: tickWanderBase,
   go_home: tickGoHome,
   sleep: tickSleep,
+  build: tickBuild,
+  farm: tickFarm,
+  fish: tickFish,
+  game: tickGame,
 });
 
 export function startActivity(comp, candidate) {
@@ -1384,7 +2517,7 @@ export function startActivity(comp, candidate) {
     startedAt: now,
     deadline: now + deadlineTicks,
     phase: "starting",
-    data: {},
+    data: candidate.data ? { ...candidate.data } : {},
     label: candidate.label || id,
     reason: candidate.reason || "",
   };
@@ -1435,6 +2568,18 @@ export function startActivity(comp, candidate) {
         break;
       case "sleep":
         startSleep(comp, activity, comp.perception);
+        break;
+      case "build":
+        startBuild(comp, activity, comp.perception);
+        break;
+      case "farm":
+        startFarm(comp, activity, comp.perception);
+        break;
+      case "fish":
+        startFish(comp, activity, comp.perception);
+        break;
+      case "game":
+        startGame(comp, activity, comp.perception);
         break;
       default:
         finish(comp, id, "failed", { cooldownTicks: 40 });

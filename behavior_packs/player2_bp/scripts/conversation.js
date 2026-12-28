@@ -15,11 +15,17 @@ import {
   shortId,
 } from "./util.js";
 import * as dialogue from "./dialogue.js";
+import * as activities from "./activities.js";
+import * as games from "./games.js";
 import {
+  adjustBond,
+  bondLabel,
   ensureLearned,
+  favoriteFood,
   latestEvent,
   learnFact,
   recordEvent,
+  updateGoalProgress,
 } from "./memory.js";
 
 const sessions = new Map();
@@ -482,6 +488,86 @@ function greetingReply(companion, player, snap, ctx, session) {
   return finish(companion, session, ctx, line, followUpsFor(ctx.flavor));
 }
 
+function gameRequestType(lower, companion) {
+  if (/\b(race you|foot ?race|let'?s race|race me|i'?ll race you|want to race)\b/.test(lower)) {
+    return "race";
+  }
+  if (
+    /\b(hide and seek|hide-and-seek|hide and go seek|let'?s hide|play hide|hide from me|want to hide)\b/.test(
+      lower
+    )
+  ) {
+    return "hide";
+  }
+  if (
+    /\b(expedition|go on an adventure|let'?s explore|explore with me|go exploring|adventure with me|come exploring)\b/.test(
+      lower
+    )
+  ) {
+    return "expedition";
+  }
+  if (
+    /\b(play a game|let'?s play|play something|play with me|want to play|up for a game|game of something|play a round)\b/.test(
+      lower
+    )
+  ) {
+    return games.pickGameType(companion);
+  }
+  return "";
+}
+
+function gameWillingness(companion, gameType) {
+  const bond = Number(companion.memory && companion.memory.bond) || 0;
+  let score =
+    1.1 +
+    traitOf(companion.profile, "playfulness") * 0.35 +
+    traitOf(companion.profile, "sociability") * 0.18 +
+    bond * 0.03;
+  if (gameType === "race") score += (traitOf(companion.profile, "competitiveness") - 5) * 0.28;
+  if (gameType === "hide") score += (traitOf(companion.profile, "mischievousness") - 5) * 0.28;
+  if (gameType === "expedition") score += (traitOf(companion.profile, "curiosity") - 5) * 0.28;
+  score -= (traitOf(companion.profile, "laziness") - 5) * 0.3;
+  const energy = companion.state && companion.state.needs ? companion.state.needs.energy : 60;
+  if (energy < 30) score -= 1.6;
+  return score;
+}
+
+function goalAnswer(companion) {
+  const goal = updateGoalProgress(companion.memory);
+  if (goal) return dialogue.goalLine(companion, goal.text);
+  return pick([
+    "No big goal right now. I sort of make it up as I go.",
+    "Nothing set in stone yet. Give me a bit and I'll find something to aim for.",
+    "Just taking things as they come at the moment.",
+  ]);
+}
+
+function proudAnswer(companion) {
+  const stats = (companion.memory && companion.memory.stats) || {};
+  const parts = [];
+  if ((stats.builds || 0) > 0) parts.push("the things I've built with my own hands");
+  if ((stats.farms || 0) > 0) parts.push("my little patch of crops");
+  if ((stats.fishCaught || 0) > 0) parts.push("the fish I've pulled out of the water");
+  if ((stats.crafts || 0) > 0) parts.push("the things I've made from scratch");
+  if ((stats.gamesWon || 0) > 0) parts.push("winning a game or two");
+  if ((stats.caves || 0) > 0) parts.push("going into the dark and coming back out");
+  if ((stats.views || 0) > 0) parts.push("finding the best views around");
+  if ((stats.giftsGiven || 0) > 0) parts.push("making someone's day with a little gift");
+  if (parts.length === 0) {
+    return pick([
+      "I haven't got much to show for it yet. Ask me again after I've built something.",
+      "Proud? Not yet. I'm still working on something worth being proud of.",
+    ]);
+  }
+  const lead = pick(["I'm proudest of", "Honestly? Probably", "I'd say"]);
+  const tail = pick([
+    "It's not much, but it's mine.",
+    "Small things, but they add up.",
+    "I like having something to point at.",
+  ]);
+  return `${lead} ${parts.slice(0, 2).join(" and ")}. ${tail}`;
+}
+
 function applyAction(companion, action) {
   try {
     if (action.kind === "look" && action.player) {
@@ -592,6 +678,27 @@ export function respond(companion, player, rawText, snap) {
       session.pending = "";
     }
 
+    // Accepting an invitation the companion just made.
+    if (
+      companion.pendingInvite &&
+      companion.pendingInvite.until > system.currentTick &&
+      stripped.length <= 28 &&
+      /^(yes|yeah|yep|yup|sure|ok|okay|alright|coming|i'?m coming|let'?s go|on my way|why not|sounds good|i'?d love to|i'?d like that|count me in|absolutely|definitely|of course)\b/.test(
+        stripped
+      )
+    ) {
+      companion.pendingInvite = null;
+      adjustBond(memory, 2);
+      companion.markDirty("memory");
+      return finish(
+        companion,
+        session,
+        ctx,
+        dialogue.inviteAcceptedLine(companion),
+        followUpsFor(ctx.flavor)
+      );
+    }
+
     // Simple social intents.
     if (GOODBYE_RE.test(stripped) && stripped.length <= 40) {
       session.pending = "";
@@ -606,6 +713,8 @@ export function respond(companion, player, rawText, snap) {
     }
 
     if (THANKS_RE.test(stripped) && stripped.length <= 40) {
+      adjustBond(memory, 1);
+      companion.markDirty("memory");
       return finish(companion, session, ctx, pick([
         "Anytime.",
         "You're welcome. I'm around if you need me.",
@@ -616,6 +725,7 @@ export function respond(companion, player, rawText, snap) {
 
     if (INSULT_RE.test(stripped)) {
       recordEvent(memory, "chat", `had a sharp word with ${ctx.dimName}`, { weight: 0.5 });
+      adjustBond(memory, -1.5);
       companion.markDirty("memory");
       const reply = pick([
         "Harsh! I'm going to pretend I didn't hear that.",
@@ -628,7 +738,9 @@ export function respond(companion, player, rawText, snap) {
 
     if (COMPLIMENT_RE.test(stripped)) {
       companion.state.needs.social = clamp(companion.state.needs.social - 2, 0, 100);
+      adjustBond(memory, 1.5);
       companion.markDirty("state");
+      companion.markDirty("memory");
       const reply = pick([
         "Oh — thanks. That's nice of you to say.",
         "You're going to make me blush. If I could.",
@@ -725,6 +837,57 @@ export function respond(companion, player, rawText, snap) {
       }
     }
 
+    // Games and shared adventures the player asks for.
+    const gameType = gameRequestType(lower, companion);
+    if (gameType && !/\b(do you (like|love)|what do you think)\b/.test(stripped)) {
+      if (companion.threat) {
+        return finish(companion, session, ctx, pick([
+          "Not right now — something's after us! Ask me again in a moment.",
+          "Bit busy not getting eaten! After this, though.",
+        ]), []);
+      }
+      if (companion.activity) {
+        return finish(companion, session, ctx, pick([
+          `I'm in the middle of ${companion.activity.label || "something"} — ask me again in a minute.`,
+          "Give me a moment to finish what I'm doing, then I'm all yours.",
+        ]), []);
+      }
+      const willingness = gameWillingness(companion, gameType);
+      const bar = 2.2 + Math.random() * 2.5;
+      if (willingness < bar - 0.8) {
+        return finish(companion, session, ctx, pick([
+          "Not really in the mood for a game right now, sorry.",
+          "I'll pass this time. My legs are tired and my head's elsewhere.",
+          "Hm, maybe not right now. Ask me again later?",
+        ]), followUpsFor(ctx.flavor));
+      }
+      if (willingness < bar) {
+        return finish(companion, session, ctx, pick([
+          "I'm a bit worn out, but give me a minute and I'm in.",
+          "Tempting... ask me again in a little while and I'll say yes.",
+          "Not at my best right now. Later, I promise.",
+        ]), followUpsFor(ctx.flavor));
+      }
+      const label = games.gameLabel(gameType);
+      const started = activities.startActivity(companion, {
+        id: "game",
+        label: `playing ${label} with ${ctx.dimName}`,
+        reason: `${ctx.dimName} asked to play ${label}`,
+        data: { gameType, playerId: player.id },
+      });
+      if (!started) {
+        return finish(companion, session, ctx, "I'd love to, but I can't right now — sorry!", []);
+      }
+      companion.markDirty("state");
+      session.lastIntent = "game";
+      return finish(companion, session, ctx, pick([
+        "You're on!",
+        "Oh, it's on now.",
+        "Gladly. Let's see what you've got.",
+        "Finally, something fun. Let's go!",
+      ]), []);
+    }
+
     const planMatch = text.match(/\b(?:let's|lets|we should|we could|i will|i'll|i'm going to|i am going to|i want to|i wanna)\s+(.+)$/i);
     if (planMatch && !QUESTION_RE.test(stripped)) {
       const plan = tidyTopic(planMatch[1]);
@@ -810,6 +973,29 @@ export function respond(companion, player, rawText, snap) {
         answer = answerTraitQuestion(companion, map[word] || "bravery");
       }
       return finish(companion, session, ctx, answer, followUpsFor(ctx.flavor));
+    }
+
+    if (/\b(what('s| is) your goal|what are you working (on|towards)|what do you want to (achieve|do with your life)|any goals|got any goals|your goal)\b/.test(stripped)) {
+      return finish(companion, session, ctx, goalAnswer(companion), followUpsFor(ctx.flavor));
+    }
+
+    if (/\b(what are you proud of|what('s| is) your best (memory|moment)|best thing you('ve| have) (done|built|made)|what have you (built|made|done))\b/.test(stripped)) {
+      return finish(companion, session, ctx, proudAnswer(companion), followUpsFor(ctx.flavor));
+    }
+
+    if (/\b(favou?rite food|what do you (like to )?eat|what are you (eating|hungry for)|what's for dinner)\b/.test(stripped)) {
+      const fav = favoriteFood(memory);
+      if (fav) {
+        return finish(companion, session, ctx, pick([
+          `Lately I can't get enough ${fav}.`,
+          `${fav}, if I can get it. Don't tell anyone I've got a favourite.`,
+          `Probably ${fav}. I've been eating it whenever I can.`,
+        ]), ["What about you?"]);
+      }
+      return finish(companion, session, ctx, pick([
+        "Bread's reliable. Cooked meat if I can get a fire going.",
+        "Whatever's in my bag that won't bite back. I'm not fussy.",
+      ]), ["What about you?"]);
     }
 
     if (/\b(what do you like|what do you love|what do you enjoy|your favou?rite|what makes you happy)\b/.test(stripped)) {
@@ -942,6 +1128,21 @@ export function respond(companion, player, rawText, snap) {
     }
 
     if (/\b(do you (like|love) me|are we friends|do you care about me|am i your friend)\b/.test(stripped)) {
+      const bond = Number(memory.bond) || 0;
+      if (bond >= 55) {
+        return finish(companion, session, ctx, pick([
+          `Of course I do, ${ctx.dimName}. We're ${bondLabel(bond)}s by now — I'd have said so sooner if I thought you'd believe me.`,
+          `${ctx.dimName}, after everything we've done out here? Yes. Properly.`,
+          `I do. You're a real friend, ${ctx.dimName}. That's not something I say lightly.`,
+        ]), followUpsFor(ctx.flavor));
+      }
+      if (bond < 12) {
+        return finish(companion, session, ctx, pick([
+          "We're getting there. I don't hand out friendship to just anyone, you know.",
+          "Ask me again after we've been through a few things together.",
+          "You're alright, I suppose. Give it time and we'll see.",
+        ]), followUpsFor(ctx.flavor));
+      }
       return finish(companion, session, ctx, pick([
         `Of course I like you, ${ctx.dimName}. You're good company.`,
         "Yeah — I like having you around. Don't let it go to your head.",

@@ -17,10 +17,12 @@ import * as activities from "./activities.js";
 import * as combat from "./combat.js";
 import * as dialogue from "./dialogue.js";
 import * as exploration from "./exploration.js";
+import * as crafting from "./crafting.js";
 import { chooseActivity } from "./brain.js";
 import {
   clamp,
   dist3,
+  getBlockIdSafe,
   getHealthInfo,
   isEntityAlive,
   randomInt,
@@ -91,6 +93,15 @@ export class Companion {
     this.lastLavaAt = -1000;
     this.lastExplosionAt = -1000;
     this.playerAnchor = null;
+    this.nextEatTick = 0;
+    this.nextCookTick = 0;
+    this.nextStoreTick = 0;
+    this.nextGiftTick = 0;
+    this.nextCommentTick = 0;
+    this.lastGiftAt = -10000;
+    this.lastFoodGiftAt = -10000;
+    this.lastInviteAt = -10000;
+    this.pendingInvite = null;
 
     this._initialise();
   }
@@ -143,9 +154,11 @@ export class Companion {
         const inventory = entity.getComponent("minecraft:inventory");
         if (inventory && inventory.container) {
           inventory.container.addItem(new ItemStack("minecraft:torch", 8));
+          inventory.container.addItem(new ItemStack("minecraft:wheat_seeds", 6));
+          inventory.container.addItem(new ItemStack("minecraft:bread", 2));
         }
       } catch {
-        // A companion without a torch simply explores caves more cautiously.
+        // A companion without supplies simply crafts and forages instead.
       }
     }
 
@@ -250,6 +263,7 @@ export class Companion {
       if (step % 5 === 0) this._tickLook(now); // every 10 game ticks
       if (step % 10 === 0) {
         this._tickNeeds(); // every 20 game ticks
+        this._maintenance(now);
         if (!this.memory.home) {
           // Safety net if the entity was mid-load when it was first adopted.
           try {
@@ -367,6 +381,7 @@ export class Companion {
     if (started) {
       this.decisionReason = choice.reason || "";
       this.markDirty("state");
+      this._maybeInvite(choice, now);
     } else {
       this.nextDecisionTick = now + randomInt(10, 20);
     }
@@ -1003,5 +1018,279 @@ export class Companion {
     needs.curiosity = clamp(needs.curiosity + curiosityDelta, 0, 100);
 
     this.markDirty("state");
+  }
+
+  // -------------------------------------------------------------------------
+  // Upkeep: goals, eating, cooking, storage, gifts, comments and invitations
+  // -------------------------------------------------------------------------
+
+  _maintenance(now) {
+    this._maintainGoal();
+    this._expireInvite(now);
+    if (this.threat) return;
+    this._maintainEating(now);
+    this._maintainCooking(now);
+    this._maintainStorage(now);
+    this._maintainGifts(now);
+    this._maintainComments(now);
+  }
+
+  _maintainGoal() {
+    try {
+      if (!this.memory.goal) {
+        const goal = memoryStore.ensureGoal(this.memory, this.profile.traits);
+        if (goal) {
+          this.markDirty("memory");
+          if (Math.random() < 0.35) {
+            dialogue.sayBroadcast(this, dialogue.goalLine(this, goal.text), { minGap: 180 });
+          }
+        }
+        return;
+      }
+      if (memoryStore.syncGoal(this.memory) !== "completed") return;
+      const goal = this.memory.goal;
+      dialogue.sayBroadcast(this, dialogue.goalDoneLine(this, goal.text), { minGap: 20 });
+      memoryStore.recordEvent(this.memory, "goal", `managed to ${goal.text}`, { weight: 1.6 });
+      memoryStore.adjustBond(this.memory, 3);
+      memoryStore.clearGoal(this.memory);
+      this.markDirty("memory");
+    } catch {
+      // Goals are optional flavour; never let one break the tick.
+    }
+  }
+
+  _expireInvite(now) {
+    if (this.pendingInvite && now > this.pendingInvite.until) {
+      this.pendingInvite = null;
+    }
+  }
+
+  _maybeInvite(choice, now) {
+    if (!choice || !["viewpoint", "campfire", "landmark", "cave"].includes(choice.id)) return;
+    if (this.pendingInvite && this.pendingInvite.until > now) return;
+    if (now - this.lastInviteAt < 500) return;
+    const snap = this.perception;
+    const player = snap && snap.nearestPlayer;
+    if (!player || snap.nearestDist > 10) return;
+    if (Math.random() > 0.55) return;
+    const kind =
+      choice.id === "viewpoint" && /sunset/i.test(String(choice.label || "")) ? "sunset" : choice.id;
+    this.lastInviteAt = now;
+    this.pendingInvite = { kind, until: now + 160, playerId: player.id };
+    dialogue.sendTo(this, dialogue.inviteLine(this, kind), player);
+  }
+
+  _maintainEating(now) {
+    if (now < this.nextEatTick) return;
+    if (this.state.needs.energy >= 60) {
+      this.nextEatTick = now + 40;
+      return;
+    }
+    this.nextEatTick = now + randomInt(120, 220);
+    const eaten = crafting.eatBestFood(this);
+    if (!eaten) return;
+    this.state.needs.energy = clamp(this.state.needs.energy + eaten.energy, 0, 100);
+    this.markDirty("state");
+    this.markDirty("memory");
+    if (Math.random() < 0.6) {
+      dialogue.sayBroadcast(this, dialogue.eatLine(this, eaten.label), { minGap: 140 });
+    }
+  }
+
+  _nearCampfire() {
+    try {
+      const loc = this.entity.location;
+      const dim = this.entity.dimension;
+      const bx = Math.floor(loc.x);
+      const by = Math.floor(loc.y);
+      const bz = Math.floor(loc.z);
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const id = getBlockIdSafe(dim, bx + dx, by + dy, bz + dz);
+            if (id === "campfire" || id === "soul_campfire") return true;
+          }
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  _maintainCooking(now) {
+    if (now < this.nextCookTick) return;
+    this.nextCookTick = now + randomInt(140, 200);
+    if (!this._nearCampfire()) return;
+    const cooked = crafting.cookRawFood(this);
+    if (cooked <= 0) return;
+    this.markDirty("memory");
+    dialogue.sayBroadcast(this, dialogue.cookLine(this), { minGap: 100 });
+  }
+
+  _maintainStorage(now) {
+    if (now < this.nextStoreTick) return;
+    this.nextStoreTick = now + randomInt(320, 480);
+    if (crafting.depositSurplus(this) > 0) this.markDirty("memory");
+  }
+
+  _maintainGifts(now) {
+    const snap = this.perception;
+    const player = snap && snap.nearestPlayer;
+    if (!player || snap.nearestDist > 6) return;
+
+    if (now - this.lastFoodGiftAt > 800) {
+      let hurt = false;
+      try {
+        hurt = getHealthInfo(player).fraction <= 0.6;
+      } catch {
+        hurt = false;
+      }
+      if (hurt) {
+        const food = crafting.bestFood(this);
+        if (food && crafting.takeItem(this, `minecraft:${food.id}`, 1) > 0) {
+          if (this._giveToPlayer(player, `minecraft:${food.id}`)) {
+            const label = food.id.replace(/_/g, " ");
+            const playerName = dialogue.playerDisplayName(this, player);
+            dialogue.sayBroadcast(this, dialogue.giftFoodLine(this, label, playerName), {
+              minGap: 0,
+            });
+            memoryStore.recordEvent(
+              this.memory,
+              "gift",
+              `gave ${playerName} some ${label} when they needed it`,
+              { weight: 1.3 }
+            );
+            memoryStore.bumpStat(this.memory, "giftsGiven");
+            memoryStore.adjustBond(this.memory, 3);
+            this.markDirty("memory");
+            this.lastFoodGiftAt = now;
+            this.lastGiftAt = now;
+            return;
+          }
+          crafting.giveItem(this, `minecraft:${food.id}`, 1);
+        }
+        this.lastFoodGiftAt = now;
+      }
+    }
+
+    if (now < this.nextGiftTick) return;
+    this.nextGiftTick = now + randomInt(480, 860);
+    if (now - this.lastGiftAt < 900) return;
+    const bond = Number(this.memory.bond) || 0;
+    const gift = this._pickGift(bond);
+    if (!gift) return;
+    if (crafting.takeItem(this, gift.typeId, 1) <= 0) return;
+    if (!this._giveToPlayer(player, gift.typeId)) {
+      crafting.giveItem(this, gift.typeId, 1);
+      return;
+    }
+    const playerName = dialogue.playerDisplayName(this, player);
+    dialogue.sayBroadcast(this, dialogue.giftLine(this, gift.label, playerName), { minGap: 0 });
+    memoryStore.recordEvent(this.memory, "gift", `gave ${playerName} a ${gift.label} just because`, {
+      weight: 1.1,
+    });
+    memoryStore.bumpStat(this.memory, "giftsGiven");
+    memoryStore.adjustBond(this.memory, 3);
+    this.markDirty("memory");
+    this.lastGiftAt = now;
+  }
+
+  _pickGift(bond) {
+    let container = null;
+    try {
+      const inventory = this.entity.getComponent("minecraft:inventory");
+      container = inventory && inventory.container ? inventory.container : null;
+    } catch {
+      container = null;
+    }
+    if (!container) return null;
+    const likes = (this.memory.learned && this.memory.learned.likes) || [];
+    const essential = ["coal", "stick", "wheat_seeds", "bone_meal"];
+    const toolRe = /(pickaxe|sword|axe|shovel|hoe|bow|crossbow|shield|flint_and_steel)$/;
+    let best = null;
+    let bestScore = 0;
+    try {
+      for (let slot = 0; slot < container.size; slot++) {
+        const item = container.getItem(slot);
+        if (!item) continue;
+        const id = shortId(item.typeId);
+        if (essential.includes(id) || toolRe.test(id)) continue;
+        const amount = item.amount || 1;
+        if (id === "torch" && amount < 4) continue;
+        const isFood = crafting.isFoodType(item.typeId);
+        if (isFood && amount < 2 && bond < 25) continue;
+        const label = crafting.itemLabel(item.typeId);
+        let score = 1 + Math.min(amount, 8) * 0.1 + (isFood ? 0.4 : 0);
+        for (const like of likes) {
+          const wanted = String(like || "").toLowerCase().trim();
+          if (wanted.length < 3) continue;
+          if (wanted === label || label.includes(wanted) || wanted.includes(label)) {
+            score += 5;
+            break;
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = { typeId: item.typeId, label };
+        }
+      }
+    } catch {
+      return null;
+    }
+    if (!best) return null;
+    if (bond < 8 && bestScore < 5) return null;
+    return best;
+  }
+
+  _giveToPlayer(player, typeId, amount = 1) {
+    try {
+      const inventory = player.getComponent("minecraft:inventory");
+      if (inventory && inventory.container) {
+        const rest = inventory.container.addItem(new ItemStack(typeId, amount));
+        if (!rest) return true;
+      }
+    } catch {
+      // Fall through to spawning the item at their feet.
+    }
+    try {
+      player.dimension.spawnItem(new ItemStack(typeId, amount), player.location);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _maintainComments(now) {
+    if (now < this.nextCommentTick) return;
+    this.nextCommentTick = now + randomInt(300, 540);
+    if (Math.random() > 0.45) return;
+    if (this.activity) return;
+    const snap = this.perception;
+    const player = snap && snap.nearestPlayer;
+    if (!player || snap.nearestDist > 7) return;
+    let item = null;
+    try {
+      const equippable = player.getComponent("minecraft:equippable");
+      if (equippable && typeof equippable.getEquipment === "function") {
+        item = equippable.getEquipment("Mainhand");
+      }
+    } catch {
+      item = null;
+    }
+    if (!item) return;
+    const id = shortId(item.typeId);
+    let kind = "other";
+    if (/(pickaxe|axe|shovel|hoe)$/.test(id)) kind = "tool";
+    else if (/(sword|bow|crossbow|trident|mace)$/.test(id)) kind = "weapon";
+    else if (id === "torch") kind = "torch";
+    else if (crafting.isFoodType(item.typeId)) kind = "food";
+    else if (/(planks|log|cobblestone|stone|dirt|bricks|glass|sand)$/.test(id)) kind = "block";
+    const line = dialogue.commentOnPlayerActivity(
+      this,
+      dialogue.playerDisplayName(this, player),
+      kind
+    );
+    if (line) dialogue.sayBroadcast(this, line, { minGap: 100 });
   }
 }

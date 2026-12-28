@@ -44,8 +44,8 @@ jobs:
       - name: Publish release with add-on files
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.2
-          name: Player 2 v1.0.2
+          tag_name: v1.1.0
+          name: Player 2 v1.1.0
           fail_on_unmatched_files: true
           body: |
             Download `Player2.mcaddon`, open it with Minecraft, switch on Player 2 on your world, and play. Player 2 arrives next to you automatically the first time you enter the world.
@@ -55,11 +55,15 @@ jobs:
             2. Create a world (or edit your world) and switch on **Player 2** under Behavior Packs. The resource pack is switched on with it. No experiments are needed.
             3. Enter the world. Player 2 is placed beside you and starts living on their own.
 
-            ## New in 1.0.2
-            - **Talk in your own words:** interact with a companion, tap **Say something…** and type anything. It answers in character, asks follow-ups, and remembers things you tell it (your name, likes, dislikes, notes, plans). Quick buttons for status, mood, hi and goodbye are still one tap away.
-            - **New pastimes:** cave excursions with torches, visiting landmarks and structures, scenic viewpoints, watching sunrises and sunsets, sitting by campfires, wandering around your base when it notices where you live, heading home, and sleeping in a bed at night.
-            - **Smarter threat handling:** brave or competitive companions jump in when a mob attacks you, call out when overwhelmed, and react to explosions, storms, nearby player deaths, falls and lava.
-            - Companions no longer flood chat: announcements are quieter, rate-limited and varied across companions.
+            ## New in 1.1.0
+            - **Gather, craft and build:** companions chop wood, mine stone and ores with the right pickaxe, hunt animals when food is low, turn logs into planks and sticks, craft torches, campfires and better tools, and build their own campfires, lookouts, walls and little shelters.
+            - **Farm, cook and fish:** they till soil and plant, harvest and water crops at home, cook raw food on campfires, eat when tired, stock nearby chests, and find quiet water spots to fish (with the occasional surprise on the line).
+            - **Friendship, not following:** a bond grows through gifts, sharing food when you are hurt, playing games, chatting and adventuring together. Friends give better gifts, comment on what you are holding, and invite you to sunsets, campfires and views. Answer them in chat — "sure", "coming" and the like — and they notice.
+            - **Games and adventures:** races, hide-and-seek (as seeker or hider, with warm/cold hints) and shared expeditions where they follow you, light dark places with torches and keep watch. Ask for a game in chat ("race you", "let's play hide and seek", "go on an expedition") or let them suggest one.
+            - **Goals and growth:** each companion picks personal goals (see a sunset, explore a cave, catch a fish, build something, become friends), works toward them, and celebrates when they finish. Memories, places and preferences fade gently over time, and likes/dislikes shape what they say and gift.
+            - **Companion journal:** interact with a companion and tap **Open journal** to see their traits, mood, current goal, bond, likes and grouped memories — and rename them, adjust a trait or reset them with confirmation.
+
+            Everything from 1.0.2 is still here: free-text chat, caves, landmarks, viewpoints, sunsets, campfires, beds, and threat reactions.
 
             Updating from an older version: open this new file. If an existing world does not pick up the update, re-select Player 2 in that world's Behavior Packs or create a new world.
 

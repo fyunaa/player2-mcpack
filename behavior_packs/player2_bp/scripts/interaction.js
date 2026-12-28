@@ -9,6 +9,7 @@ import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { COLORS, COMPANION_ID, TIMING } from "./config.js";
 import * as conversation from "./conversation.js";
 import * as dialogue from "./dialogue.js";
+import * as journal from "./journal.js";
 import { clamp, dist3, entityHead } from "./util.js";
 
 const busyPlayers = new Map();
@@ -164,6 +165,20 @@ function handleResponse(player, companion, response) {
       openChatBox(player, companion);
       return;
     }
+    if (selection === 5) {
+      journal.openJournal(player, companion, {
+        reopen: () => {
+          try {
+            if (player && player.isValid && companion && companion.entity && companion.entity.isValid) {
+              openDialogue(player, companion, null, { force: true });
+            }
+          } catch {
+            // The player can interact again if the menu will not reopen.
+          }
+        },
+      });
+      return;
+    }
 
     const line = handleQuickResponse(player, companion, selection);
     if (!line) return;
@@ -203,7 +218,8 @@ export function openDialogue(player, companion, openingText, options = {}) {
     .button("What are you up to?")
     .button("How are you doing?")
     .button("Just saying hi.")
-    .button("See you around.");
+    .button("See you around.")
+    .button("Open journal");
 
   try {
     form

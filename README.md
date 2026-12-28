@@ -42,6 +42,34 @@ dialogue and persistent memories.
   structure visits, scenic viewpoints, watching sunrises and sunsets, sitting by
   campfires, wandering around the player's base once it has learned where you
   spend time, heading home, and sleeping in a bed at night.
+- **Gather, craft and build**: companions chop trees, mine exposed stone and ores
+  when they have the right pickaxe, hunt animals when food is low, turn logs
+  into planks and sticks, craft torches, campfires and better tools, and use
+  their materials to build campfires, lookout posts, low walls and little
+  shelters of their own.
+- **Farm, cook and fish**: they till soil and plant seeds at home, harvest ripe
+  crops, water farmland, cook raw food on nearby campfires, eat when their
+  energy runs low, store surplus items in nearby chests, barrels or trapped
+  chests, and find quiet water spots to fish (with a chance of junk or
+  treasure on the line).
+- **Friendship, not following**: a bond value grows through time together,
+  gifts, sharing food when you are hurt, games, adventures and conversation.
+  Friends give better gifts, comment on what you are holding, invite you to
+  sunsets, campfires, views and caves, and answer differently when you ask
+  whether they like you.
+- **Games and shared adventures**: races to a nearby finish line,
+  hide-and-seek (as seeker or hider, with warm/cold hints while hiding) and
+  shared expeditions where the companion keeps close, lights dark places with
+  torches and keeps watch. Ask for one in chat ("race you", "let's play hide
+  and seek", "go on an expedition", "play a game") or let them suggest it.
+- **Goals and growth**: each companion picks personal goals suited to its
+  traits (see a sunset, explore a cave, catch a fish, build something, win a
+  game, give a gift, become friends), works toward them, and celebrates when
+  one is finished. Memories, places and preferences fade gently over time, and
+  food preferences and stats change what they say and do.
+- **Companion journal**: interact with a companion and tap **Open journal** to
+  see its traits, mood, current activity, goal, bond, likes and grouped
+  memories — and rename it, adjust a trait or reset it with confirmation.
 - **A companion that reacts**: brave or competitive companions jump in when a
   mob attacks you, call out when overwhelmed, and react visibly to explosions,
   weather changes, nearby player deaths, falls and lava.
@@ -81,12 +109,12 @@ dialogue and persistent memories.
   mood, health, needs, traits, time of day and recent memories. It avoids
   repeating any of its last six lines.
 - **Modular Script API runtime**: separate modules for perception, memory,
-  personality, movement, decision making, activities, combat, dialogue,
-  interaction and orchestration.
+  personality, movement, crafting, games, journal, decision making, activities,
+  combat, dialogue, interaction and orchestration.
 
-Still on the roadmap: crafting tools and blueprints, farming and fishing,
-progression mining, gifts and relationship levels, shared games, a deeper
-memory graph with evolving goals, and the companion journal UI.
+The earlier roadmap items — tools and blueprints, farming and fishing,
+progression mining, gifts and relationships, shared games, evolving goals and
+the companion journal — are all included in v1.1.0.
 
 ## Requirements
 
@@ -179,14 +207,17 @@ through interaction, but it chooses its own activities.
 | `scripts/personality.js` | Trait rolling/sanitising, name rolling and dialogue flavour classification. |
 | `scripts/memory.js` | Dynamic-property persistence, memory schema, learned facts, home, places, hazards, events, stats, state and needs. |
 | `scripts/perception.js` | Builds a snapshot of players, threats, look targets, local resources, points of interest, weather, time, health and hazards. |
-| `scripts/exploration.js` | Cached exploration map: landmarks, viewpoints, campfires, cave mouths, the player's base and beds, with straight-line reachability checks and torch helpers. |
+| `scripts/exploration.js` | Cached exploration map: landmarks, viewpoints, campfires, cave mouths, water spots, the player's base and beds, with straight-line reachability checks and torch helpers. |
 | `scripts/movement.js` | Physical steering: column probes, walkable direction choice, jumps, swimming, ladder climbing, door opening, stuck recovery, retreat/approach/wander spot search. |
-| `scripts/brain.js` | Scores available activities from traits, needs, environment, exploration map and memory; selects the winner with a small commitment/repetition penalty. |
-| `scripts/activities.js` | The thirteen activity state machines and their target selection. Results are handed back to `Companion.finishActivity()`. |
+| `scripts/crafting.js` | Inventory helpers, recipe-style conversions (planks, sticks, tools, torches, campfires), cooking and eating, blueprint selection, building material choice and chest storage. |
+| `scripts/games.js` | Shared helpers for races, hide-and-seek and expeditions: game choice, finish/hiding spot finding, warm/cold hints and result bookkeeping. |
+| `scripts/journal.js` | The companion journal forms: summary, grouped memories, rename, trait adjustment and reset with confirmation. |
+| `scripts/brain.js` | Scores available activities from traits, needs, environment, exploration map, bond and goals; selects the winner with a small commitment/repetition penalty. |
+| `scripts/activities.js` | The activity state machines and their target selection. Results are handed back to `Companion.finishActivity()`. |
 | `scripts/combat.js` | Threat evaluation, defend/flee state machine, helping the player, melee attacks, retreat planning and threat memory. |
 | `scripts/dialogue.js` | Trait/context-aware line pools, no-repeat selection, rate-limited and de-duplicated broadcasts, activity/mood/memory answers, reaction lines and one-off lines. |
-| `scripts/conversation.js` | Free-text conversation engine: text normalisation, intents, topics, opinions, follow-ups, small actions and learning durable facts from what the player says. |
-| `scripts/interaction.js` | Interaction event handling, the quick-question menu, the free-text chat box and the `ActionFormData` / `ModalFormData` conversation UI. |
+| `scripts/conversation.js` | Free-text conversation engine: text normalisation, intents, topics, opinions, follow-ups, small actions, game requests, invitation answers and learning durable facts from what the player says. |
+| `scripts/interaction.js` | Interaction event handling, the quick-question menu, the free-text chat box, the journal button and the `ActionFormData` / `ModalFormData` UI. |
 
 ### Decision loop
 
@@ -227,12 +258,12 @@ break because of absolute tick parity.
   safe random spot 5–11 blocks away when none is reachable. It stops, faces the
   sight for a moment, may comment, records a place memory and reduces its
   curiosity need.
-- **Gather**: targets a natural, exposed log near a canopy or an exposed
-  coal/copper/iron ore within 5 blocks, walks to an adjacent tile, works for a
-  short moment, removes the block, puts the drop in its inventory (or leaves the
-  drop on the ground if the inventory is full), plays a digging sound and records
-  the trip. This is deliberately a small MVP version of gathering; crafting,
-  tools, veins, farming, fishing and building come in later milestones.
+- **Gather, mine and hunt**: targets exposed logs near a canopy, exposed stone
+  within five blocks, or coal/copper/iron ore it has the pickaxe tier for, walks
+  to an adjacent tile, works for a moment, removes the block and puts the drop
+  in its inventory (or leaves it on the ground when full). When food is low and
+  an animal is nearby it hunts it for raw meat instead. Before mining it crafts
+  the best pickaxe it can from what it carries.
 - **Rest**: walks home when home is within 24 blocks and reachable, otherwise
   rests where it is (or at the nearest fallback if the route fails). It recovers
   energy over time and stays longer in lazy or nighttime conditions.
@@ -263,6 +294,41 @@ break because of absolute tick parity.
   and a bed exists within five blocks of home, it walks to the bed and sleeps
   until morning or until it wakes up rested (the game does not let custom
   entities lie in beds, so it stands beside the bed and simulates sleeping).
+- **Crafting and building**: logs become planks and sticks, then torches,
+  campfires and better wooden or stone tools (pickaxe, sword, axe, hoe). When it
+  has enough materials it picks a blueprint it can afford — a campfire, a
+  torch-topped lookout post, a low wall or a small shelter — finds a clear spot
+  a few blocks away, places the blocks one at a time with sounds, and remembers
+  what it built. It never builds into the space it is standing in, and it
+  checks for solid ground under each wall block.
+- **Farming**: near home it scans for wheat, carrots, potatoes or beetroots and
+  farmland. It harvests ripe crops and replants seeds, tills grass or dirt into
+  farmland with a hoe, plants spare wheat seeds on empty farmland, and waters
+  dry farmland. What it did is recorded in its memory.
+- **Fishing**: finds a quiet, reachable water spot (preferring spots it has
+  fished before), walks to the bank, casts for a while, and pulls up cod, salmon,
+  pufferfish, tropical fish, junk or the occasional treasure. Fish caught are
+  added to its food preferences, and fishing spots are remembered.
+- **Cooking, eating and storage**: when a campfire is within a couple of blocks
+  it cooks raw food into cooked food; when its energy drops below 60 it eats
+  the best food it carries (and remembers favourite foods). Near a chest,
+  barrel or trapped chest it quietly stores surplus items while keeping tools,
+  food, torches, seeds, coal and sticks.
+- **Games**: races to a finish line 10–22 blocks away, hide-and-seek as either
+  seeker or hider (with warm/cold hints while it hides) and shared expeditions
+  where it follows you, places torches in dark places and keeps watch.
+- **Friendship and gifts**: a bond builds over time from games, expeditions,
+  conversation, gifts, cooking together and helping. Friends occasionally hand
+  you an item they think you will like (matching things you have said you like
+  when possible), give you food when you are hurt, and comment on the tool,
+  weapon, food, blocks or torch you are holding. They also invite you to
+  sunsets, campfires, views and caves — answer "sure" or "coming" in chat and
+  they notice.
+- **Personal goals**: every so often a companion picks one goal suited to its
+  traits (watch a sunset, explore a cave, finish a build, catch a fish, grow a
+  harvest, win a game, give a gift, become proper friends), the brain gives
+  that activity a boost, and finishing it earns a proud announcement, a memory
+  and a bond bump. Ask "what's your goal?" in chat to hear about it.
 - **Helping and reacting**: a brave or competitive companion that sees a hostile
   mob hit a nearby player runs in to defend them and calls out; a companion that
   gets overwhelmed shouts and falls back. It flinches away from explosions,
@@ -275,13 +341,20 @@ break because of absolute tick parity.
 Stored on the entity under three namespaced dynamic properties:
 
 - `player2:profile` — `{ schema, name, traits, createdAt }`
-- `player2:memory` — `{ home, places[], hazards[], events[], stats, learned }`
+- `player2:memory` — `{ home, places[], hazards[], events[], stats, learned, bond, goal, lastGoalAt, prefs }`
 - `player2:state` — `{ needs, lastGreetAt, lastHangAt, lastActivity, recentLines, timestamps }`
 
 `learned` holds the durable facts a companion picks up from free-text chat:
 `names` (per player), `likes`, `dislikes`, `notes` and `plans`. They are capped
 and trimmed with the rest of memory, and are used when greeting you, answering
 "what do you know about me", and recalling what you told them.
+
+`stats` tracks everything the companion has done (explores, gathers, builds,
+farms, fish caught, games played and won, expeditions, gifts given, foods eaten,
+crafts, caves, views, campfires, sleeps and more) and feeds answers like "what
+are you proud of?". `bond` is 0–100 and gates friendship answers, gifts and
+invitations. `goal` is the companion's current personal goal with its progress,
+and `prefs` stores favourite foods and fishing habits.
 
 Memory has a direct effect on behaviour now:
 
@@ -296,26 +369,34 @@ Memory has a direct effect on behaviour now:
   utility scores and conversation answers.
 - Hazard, place, event and learned lists are capped and trimmed; writes are
   guarded against oversized payloads, so existing worlds stay safe across pack
-  updates.
+  updates. Old, low-value memories (events older than a week, places older than
+  a month, hazards older than a few days) fade gently when the lists grow.
 
 ### Interaction dialogue
 
-Interacting opens a compact menu with an opening line based on context and five
+Interacting opens a compact menu with an opening line based on context and six
 buttons: **Say something…**, **What are you up to?**, **How are you doing?**,
-**Just saying hi.** and **See you around.**
+**Just saying hi.**, **See you around.** and **Open journal**.
 
 - **Say something…** opens a free-text box where you can type anything. The
   local conversation engine (`scripts/conversation.js`) normalises the text,
   recognises greetings, goodbyes, thanks, compliments, insults, feelings,
-  jokes, requests (wave, look at me, come here, go home, stay, stop, help) and
-  questions about itself, you, its home, time, weather, mobs, memories and any
-  other topic you name. Unknown topics get an in-character opinion based on its
-  personality and a follow-up question, and answers are assembled to avoid
-  repeating the previous line. After answering, the menu reopens so the
-  conversation can continue.
+  jokes, requests (wave, look at me, come here, go home, stay, stop, help),
+  game requests ("race you", "let's play hide and seek", "go on an expedition",
+  "play a game"), answers to invitations it just made ("yes", "sure", "coming")
+  and questions about itself, you, its home, goals, proudest achievements,
+  favourite food, time, weather, mobs, memories and any other topic you name.
+  Unknown topics get an in-character opinion based on its personality and a
+  follow-up question, and answers are assembled to avoid repeating the
+  previous line. After answering, the menu reopens so the conversation can
+  continue.
 - It stores durable things you say — your name ("call me Alex", "my name is
   …"), likes, dislikes, notes ("remember that …") and plans ("let's …") — in
-  its persistent memory and brings them up later.
+  its persistent memory and brings them up later. Asking whether it likes you
+  gives different answers depending on the bond you have built.
+- **Open journal** shows the companion's traits, mood, current activity, goal,
+  bond, likes and grouped memories, and lets you rename it, adjust a trait or
+  reset it to a fresh name, traits and memories (with a confirmation step).
 - The quick buttons give a status answer, a mood answer, a small-talk or memory
   callback, and a goodbye. Answers use the dominant trait flavour, current
   activity, health, needs, time of day and memory, and the last six lines are
@@ -350,12 +431,14 @@ These are the real constraints this implementation works within:
   than a branching visual novel.
 - **A custom entity has no vanilla inventory/crafting screens.** Gathering puts
   items directly into its 9-slot inventory via the container component and leaves
-  overflow on the ground. A future milestone can add script-side crafting
-  conversions, but it cannot open a player's crafting table UI for the NPC.
+  overflow on the ground. Crafting therefore happens as script-side item
+  conversions on the companion's own inventory (logs to planks, planks and
+  sticks to tools, torches and campfires); it cannot open a player's crafting
+  table UI for the NPC.
 - **No reliable generic item pickup or fishing hook for custom entities.**
-  Fishing, crops, containers and item pickup policies are left to their roadmap
-  milestones rather than faked here. Dropped items are currently only produced,
-  not vacuumed up by Player 2.
+  Fishing is simulated at a chosen water spot with a loot roll after a wait,
+  and dropped items are produced rather than vacuumed up by Player 2. Storing
+  surplus uses the vanilla container component on nearby chests and barrels.
 - **Sleeping in beds and sitting poses are not exposed as simple Script API
   calls for custom entities.** Sleeping is simulated: the companion walks to a
   bed at home, stands beside it while the night passes and wakes rested; the
@@ -422,17 +505,30 @@ a client can show:
 5. Watch it explore a flower patch, gather an exposed log/ore, return home to
    rest or sleep at night, sit by a campfire, climb to a viewpoint at sunset or
    sunrise, check out a cave mouth with a torch, visit a nearby structure, or
-   hang around near you when its social need rises.
-6. Spawn a zombie/skeleton near it: it fights or flees based on its traits; a
+   hang around near you when its social need rises. Give it materials or let it
+   gather: it should turn logs into planks, craft a tool or torch, and eventually
+   build a campfire, wall, lookout or shelter; near water it should walk to a
+   fishing spot; near home it should tend crops if any exist.
+6. Tap **Open journal**: confirm trait bars, mood, goal, bond and memories show,
+   rename works, adjusting a trait saves, and reset asks for confirmation.
+7. Ask in chat for a game (`race you`, `let's play hide and seek`, `play a
+   game`, `go on an expedition`) and check the companion agrees or declines
+   based on its mood and traits, sets up the game, and that races, hiding,
+   hints and expeditions behave. Accept an invitation it sends ("sure",
+   "coming"). Ask `what's your goal?`, `what are you proud of?` and
+   `what's your favourite food?` for goal, achievement and preference answers.
+   Let it get close as a friend and confirm it occasionally gifts items or food
+   when you are hurt.
+8. Spawn a zombie/skeleton near it: it fights or flees based on its traits; a
    creeper usually makes it run unless it is very brave. Let a zombie hit you
    while a brave or competitive companion is nearby: it should call out and help.
    Set off a creeper explosion near companions, wait for rain or a thunderstorm,
    and check that they react in chat and with their movement.
-7. Walk far enough that its chunk unloads, then return. Its name, memories and
+9. Walk far enough that its chunk unloads, then return. Its name, memories and
    home remain; it goes back to making decisions. Save and reload the world and
    check the same, including the things you told it in chat.
-8. Check the Content Log for runtime warnings; the add-on logs at most a few
-   capped diagnostics per companion if something goes wrong.
+10. Check the Content Log for runtime warnings; the add-on logs at most a few
+    capped diagnostics per companion if something goes wrong.
 
 ## Asset credits
 

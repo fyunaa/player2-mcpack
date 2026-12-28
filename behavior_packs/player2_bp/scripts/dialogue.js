@@ -285,6 +285,61 @@ const ACTIVITY_LINES = {
     "I wanted to catch you before you ran off again. So — hi!",
     "Taking a moment to say hello. It seemed like the thing to do.",
   ],
+  cave: [
+    "I'm heading down into a cave mouth I spotted. {reason}",
+    "Checking out a dark opening nearby. I'll keep close to the way back out.",
+    "Cave exploring. It's dark, it's a bit drafty, and I'm curious what's inside.",
+  ],
+  landmark: [
+    "There's {label} nearby and I want a closer look.",
+    "Going to see {label}. Call it sightseeing.",
+    "I spotted {label} from a distance earlier. Time to go have a proper look.",
+  ],
+  viewpoint: [
+    "I'm climbing up to a viewpoint to see how far the land goes.",
+    "Going to take in the view from somewhere high. {reason}",
+    "Off to find a good spot to look out from. It clears my head.",
+  ],
+  campfire: [
+    "Sitting by a campfire for a bit. The warmth is worth the smoke.",
+    "There's a fire nearby and I intend to enjoy it.",
+    "Warming up by a campfire. You're welcome to pull up a log.",
+  ],
+  wander_base: [
+    "Poking around your base, if you don't mind. It's a nice place to wander.",
+    "Having a look around near your place. Very homey.",
+    "Just drifting around the base. I like the company even when nobody's talking.",
+  ],
+  go_home: [
+    "Heading home to my own little spot for a while.",
+    "Time to get back home before anything else catches my attention.",
+    "Walking back home. {reason}",
+  ],
+  sleep: [
+    "Going to sleep at my bed. It's been a long day.",
+    "It's late and I've got a bed waiting. See you in the morning.",
+    "Time to sleep. Even wanderers need to close their eyes sometimes.",
+  ],
+  build: [
+    "I'm working on {label}. Give me a bit and come see.",
+    "Building {label} while I've got the materials for it. {reason}",
+    "Making {label} with my own two hands. I'm a bit proud of this one already.",
+  ],
+  farm: [
+    "Tending the crops. Watering, planting, keeping the soil in order.",
+    "Checking on the farm. {reason}",
+    "Doing a bit of farm work. It's slower than exploring, but it's satisfying.",
+  ],
+  fish: [
+    "Fishing by the water. Nothing to do but wait and watch the line.",
+    "Trying my luck at a quiet fishing spot. Patience is most of it.",
+    "Fishing. {reason}",
+  ],
+  game: [
+    "Playing a game. {reason}",
+    "Joining in for {label}. Wish me luck.",
+    "We're playing something together. It's good to have company for it.",
+  ],
 };
 
 const IDLE_LINES = [
@@ -306,6 +361,17 @@ function labelForActivity(companion, activityId) {
   if (activityId === "rest") {
     return activity.data && activity.data.atHome ? " at home" : "";
   }
+  if (activityId === "build") return activity.label || "a little build";
+  if (activityId === "game") return activity.label || "a game";
+  if (activityId === "fish") return "a quiet fishing spot";
+  if (activityId === "farm") return "the farm";
+  if (activityId === "cave") return "a cave mouth";
+  if (activityId === "viewpoint") return "a viewpoint";
+  if (activityId === "campfire") return "a campfire";
+  if (activityId === "sleep") return "my bed";
+  if (activityId === "go_home") return "home";
+  if (activityId === "wander_base") return "around the base";
+  if (activityId === "landmark") return "something built nearby";
   return "something interesting";
 }
 
@@ -921,4 +987,293 @@ export function sleepNoBedLine(companion) {
     "No bed of mine yet. I'll just rest where I am.",
   ]);
 }
+
+// ---------------------------------------------------------------------------
+// Crafting, building, farming, fishing, gifts, games and goals
+// ---------------------------------------------------------------------------
+
+export function buildStartLine(companion, label) {
+  return pickLine(companion, [
+    `I'm going to put together ${label} while I've got the materials.`,
+    `Got an idea for ${label}. Give me a minute.`,
+    `Time to make something: ${label}.`,
+    `I'm building ${label}. Watch this.`,
+  ], { label: label || "something useful" });
+}
+
+export function buildDoneLine(companion, label, playerName) {
+  if (playerName) {
+    return pickLine(companion, [
+      `There — ${label}. Thanks for keeping me company, ${player}.`,
+      `${label} is done, ${player}! Not bad, right?`,
+      `Finished ${label}. Having you around made it better, ${player}.`,
+    ], { label: label || "it", player: playerName });
+  }
+  return pickLine(companion, [
+    `There. ${label} done. Not bad for an afternoon.`,
+    `Finished ${label}. I'm a little proud of that.`,
+    `Look at that — ${label}, built with my own two hands.`,
+  ], { label: label || "it" });
+}
+
+export function farmLine(companion) {
+  return pickLine(companion, [
+    "Checking on the crops. Water, dirt, seeds — simple things, but they work.",
+    "My little patch needs tending. I like this part of the day.",
+    "Farm work. Nothing dramatic, just a bit of patience.",
+    "The plants are coming along. I'll water them and keep the weeds down.",
+  ]);
+}
+
+export function fishCatchLine(companion, label) {
+  return pickLine(companion, [
+    `Got one! A ${label}. Not bad for a quiet afternoon.`,
+    `Aha — ${label}! I knew that spot looked promising.`,
+    `Fished up ${label}. Patience pays off.`,
+    `${label}. Fresh out of the water. I'm keeping this spot in mind.`,
+  ], { label: label || "fish" });
+}
+
+export function fishMissLine(companion) {
+  return pickLine(companion, [
+    "Missed it. It slipped right off the line.",
+    "Nothing biting. Maybe the fish are somewhere else.",
+    "Well, that's fishing. I'll try again in a bit.",
+  ]);
+}
+
+export function fishSpecialLine(companion, label) {
+  return pickLine(companion, [
+    `Huh! ${label}? That's a bit of luck.`,
+    `Look what I pulled out: ${label}.`,
+    `${label}? Wasn't expecting that on the end of the line.`,
+  ], { label: label || "something odd" });
+}
+
+export function giftLine(companion, itemLabel, playerName) {
+  return pickLine(companion, [
+    `Here, {player} — I found this and thought of you. ${itemLabel || "It's yours"}.`,
+    `I've been carrying this ${itemLabel || "thing"} around. You should have it, {player}.`,
+    `{player}! This is for you: ${itemLabel || "a little something"}. No reason, really.`,
+    `Hold onto this ${itemLabel || "thing"} for me, {player}. A little thank you.`,
+  ], { player: playerName || "friend" });
+}
+
+export function giftFoodLine(companion, itemLabel, playerName) {
+  return pickLine(companion, [
+    `{player}, you look like you need this more than I do — ${itemLabel || "some food"}.`,
+    `Brought you some ${itemLabel || "food"}, {player}. Eat something.`,
+    `Here, {player}. ${itemLabel || "Food"}, still warm.`,
+  ], { player: playerName || "friend" });
+}
+
+export function eatLine(companion, label) {
+  return pickLine(companion, [
+    `Taking a moment for a bite of ${label}. Much better.`,
+    `${label} — that hits the spot.`,
+    `A quick ${label} break. I feel human again. Well. Close enough.`,
+  ], { label: label || "food" });
+}
+
+export function cookLine(companion) {
+  return pickLine(companion, [
+    "Cooking up what I've got while the fire's going.",
+    "The fire's hot — good time to cook something proper.",
+    "Nothing beats properly cooked food. Give it a minute on the flames.",
+  ]);
+}
+
+export function commentOnPlayerActivity(companion, playerName, kind) {
+  const vars = { player: playerName || "friend" };
+  if (kind === "tool") {
+    return pickLine(companion, [
+      "Nice tool you've got there, {player}. Looks well used.",
+      "Heading off to dig something up, {player}?",
+      "That's a proper tool. I respect someone who comes prepared.",
+    ], vars);
+  }
+  if (kind === "weapon") {
+    return pickLine(companion, [
+      "Got your weapon out, {player}. Expecting trouble?",
+      "Ooh, scary. I'm glad that's on our side.",
+      "You look ready for a fight, {player}. Hopefully it won't come to that.",
+    ], vars);
+  }
+  if (kind === "torch") {
+    return pickLine(companion, [
+      "A torch — good thinking, {player}. It's dark out there.",
+      "You brought light. I approve.",
+    ], vars);
+  }
+  if (kind === "food") {
+    return pickLine(companion, [
+      "That looks tasty, {player}. Don't eat it in front of me if it's the last one.",
+      "Snack time, {player}? Good idea, I'm a bit peckish myself.",
+    ], vars);
+  }
+  if (kind === "block") {
+    return pickLine(companion, [
+      "Building something, {player}? I'd lend a hand if you asked.",
+      "You've got building materials there. What are we making?",
+    ], vars);
+  }
+  return pickLine(companion, [
+    "That's an interesting thing to be holding, {player}.",
+    "What have you got there, {player}?",
+    "I see you're keeping busy, {player}.",
+  ], vars);
+}
+
+export function inviteAcceptedLine(companion) {
+  return pickLine(companion, [
+    "Great, come on then!",
+    "Perfect. Let's go.",
+    "Glad to hear it — follow me.",
+    "Good. I was hoping you'd say that.",
+  ]);
+}
+
+export function inviteLine(companion, kind) {
+  if (kind === "sunset") {
+    return pickLine(companion, [
+      "The sun's going down — want to come watch it with me?",
+      "I'm heading up to see the sunset. Come along if you like.",
+    ]);
+  }
+  if (kind === "campfire") {
+    return pickLine(companion, [
+      "There's a campfire nearby. Want to sit by it with me for a bit?",
+      "I'm going to warm up by the fire. You're welcome to join.",
+    ]);
+  }
+  if (kind === "viewpoint") {
+    return pickLine(companion, [
+      "I found a nice view nearby. Want to come see it?",
+      "Going to look out from somewhere high. Come with me if you want.",
+    ]);
+  }
+  return pickLine(companion, [
+    "Come see this with me if you're not busy.",
+    "I'm heading out to look at something interesting. Want to come?",
+  ]);
+}
+
+export function raceIntroLine(companion) {
+  return pickLine(companion, [
+    "Race you! Ready... set... go!",
+    "A foot race? You're on! Ready... go!",
+    "First one there wins. Three... two... one... go!",
+    "Hope you've got legs, friend. Go!",
+  ]);
+}
+
+export function raceWinLine(companion, playerName) {
+  return pickLine(companion, [
+    `Ha! I win! Good race though, ${player}.`,
+    `First! That was fun, ${player}. Worth it.`,
+    `I knew I had it in me. Nice try, ${player}!`,
+    `Winner! Rematch whenever you want, ${player}.`,
+  ], { player: playerName || "friend" });
+}
+
+export function raceLoseLine(companion, playerName) {
+  return pickLine(companion, [
+    `You got me, ${player}. Fair and square.`,
+    `So close! Rematch soon, ${player}.`,
+    `You're faster than you look, ${player}. I'll get you next time.`,
+    `Good race, ${player}. Next time I'm winning.`,
+  ], { player: playerName || "friend" });
+}
+
+export function hideSeekIntroLine(companion, role) {
+  if (role === "seeker") {
+    return pickLine(companion, [
+      "Hide and seek! I'll count to ten. Ready or not, here I come!",
+      "Okay, you hide. I'll count. One... two... three...",
+      "Hide! I'll give you a head start. Counting now!",
+    ]);
+  }
+  return pickLine(companion, [
+    "You're it! I'm hiding — count to ten and come find me!",
+    "Try to find me! I'll pick a good spot.",
+    "I'm hiding! No peeking until you've counted.",
+  ]);
+}
+
+export function hideSeekFoundLine(companion, companionWasFound) {
+  if (companionWasFound) {
+    return pickLine(companion, [
+      "You found me! Took you long enough.",
+      "Aha, you got me. Good eyes!",
+      "Okay, okay, you win. That was a good spot too.",
+    ]);
+  }
+  return pickLine(companion, [
+    "Found you! I knew I saw something move.",
+    "Gotcha! You picked a decent spot, though.",
+    "There you are! I win this round.",
+  ]);
+}
+
+export function hideSeekGiveUpLine(companion, role) {
+  if (role === "seeker") {
+    return pickLine(companion, [
+      "I give up — you win this one. Where were you?",
+      "No luck finding you. Fine, you win!",
+      "You're too good at hiding. I'll admit it.",
+    ]);
+  }
+  return pickLine(companion, [
+    "You couldn't find me! Still got it.",
+    "I win! You walked right past me, you know.",
+    "Safe and sound. That was a good game.",
+  ]);
+}
+
+export function expeditionStartLine(companion, playerName) {
+  return pickLine(companion, [
+    `Come on, ${player}. Let's see what's out there. I'll keep an eye out.`,
+    `Expedition time, ${player}? I'll bring the torches and watch your back.`,
+    `Lead the way, ${player}. I've got torches and eyes open.`,
+  ], { player: playerName || "friend" });
+}
+
+export function expeditionLine(companion) {
+  return pickLine(companion, [
+    "Light over here. Can't be too careful in the dark.",
+    "Keeping my eyes peeled. Nothing sneaking up on us.",
+    "Not a bad place to wander. What's around the next bend?",
+  ]);
+}
+
+export function goalLine(companion, goal) {
+  const text = typeof goal === "string" ? goal : goal && goal.text ? String(goal.text) : "";
+  if (!text) {
+    return pickLine(companion, [
+      "No big goal right now. I sort of make it up as I go.",
+      "Nothing set in stone yet. I usually find something to aim for before long.",
+    ]);
+  }
+  return pickLine(companion, [
+    `My goal right now? To ${text}.`,
+    `I've decided I want to ${text}.`,
+    `Lately I've been set on one thing: I want to ${text}.`,
+  ]);
+}
+
+export function goalDoneLine(companion, goal) {
+  const text = typeof goal === "string" ? goal : goal && goal.text ? String(goal.text) : "";
+  if (!text) {
+    return pickLine(companion, [
+      "I did it! Whatever it was, I did it.",
+      "Finally finished something I've been meaning to do.",
+    ]);
+  }
+  return pickLine(companion, [
+    `I did it — I managed to ${text}! That's been on my mind a while.`,
+    `Finally: ${text}. I feel pretty good about that.`,
+    `Done at last — ${text}. Onto the next thing.`,
+  ]);
+}
+
 

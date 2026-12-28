@@ -73,6 +73,15 @@ function emptyStats() {
     sleeps: 0,
     baseWanders: 0,
     homecomings: 0,
+    builds: 0,
+    farms: 0,
+    fishCaught: 0,
+    gamesPlayed: 0,
+    gamesWon: 0,
+    expeditions: 0,
+    giftsGiven: 0,
+    foodsEaten: 0,
+    crafts: 0,
   };
 }
 
@@ -95,7 +104,118 @@ export function createMemory() {
     events: [],
     stats: emptyStats(),
     learned: emptyLearned(),
+    bond: 0,
+    goal: null,
+    lastGoalAt: 0,
+    prefs: { foods: {}, fish: 0 },
   };
+}
+
+const GOAL_DEFS = Object.freeze([
+  { id: "sunset", text: "watch the sun set from somewhere high", stat: "views", target: 1, traits: ["creativity", "curiosity"] },
+  { id: "cave", text: "explore a dark cave", stat: "caves", target: 1, traits: ["bravery", "curiosity"] },
+  { id: "build", text: "finish a little build of my own", stat: "builds", target: 1, traits: ["creativity", "competitiveness"] },
+  { id: "fish", text: "catch a fish with my own hands", stat: "fishCaught", target: 1, traits: ["laziness", "curiosity"] },
+  { id: "garden", text: "grow something and bring in a harvest", stat: "farms", target: 1, traits: ["curiosity", "playfulness"] },
+  { id: "friend", text: "become proper friends with someone", stat: "bond", target: 50, traits: ["sociability", "playfulness"] },
+  { id: "game", text: "win a game against someone", stat: "gamesWon", target: 1, traits: ["competitiveness", "playfulness"] },
+  { id: "gift", text: "give someone a gift", stat: "giftsGiven", target: 1, traits: ["sociability", "mischievousness"] },
+]);
+
+/** Pick a new personal goal suited to the traits and what has not been done yet. */
+export function ensureGoal(memory, traits) {
+  if (!memory) return null;
+  if (memory.goal) return memory.goal;
+  const now = Date.now();
+  if (now - (memory.lastGoalAt || 0) < 20 * 60 * 1000) return null;
+  const stats = memory.stats || {};
+  const candidates = GOAL_DEFS.filter((def) => def.stat === "bond" ? memory.bond < def.target : (stats[def.stat] || 0) < def.target);
+  if (candidates.length === 0) return null;
+  const weighted = [];
+  for (const def of candidates) {
+    let weight = 1;
+    for (const trait of def.traits) {
+      weight += Math.max(0, ((traits && traits[trait]) || 5) - 4);
+    }
+    for (let i = 0; i < weight; i++) weighted.push(def);
+  }
+  const def = weighted[Math.floor(Math.random() * weighted.length)] || candidates[0];
+  memory.goal = {
+    id: def.id,
+    text: def.text,
+    stat: def.stat,
+    target: def.target,
+    progress: 0,
+    createdAt: now,
+  };
+  updateGoalProgress(memory);
+  return memory.goal;
+}
+
+export function updateGoalProgress(memory) {
+  if (!memory || !memory.goal) return null;
+  const goal = memory.goal;
+  const progress =
+    goal.stat === "bond" ? (memory.bond || 0) : ((memory.stats && memory.stats[goal.stat]) || 0);
+  goal.progress = clamp(Math.floor(progress), 0, goal.target);
+  return goal;
+}
+
+/** Returns "completed" once when a goal reaches its target, else "active" or "none". */
+export function syncGoal(memory) {
+  if (!memory || !memory.goal) return "none";
+  const goal = updateGoalProgress(memory);
+  if (goal && goal.progress >= goal.target) return "completed";
+  return "active";
+}
+
+export function clearGoal(memory) {
+  if (!memory) return;
+  memory.goal = null;
+  memory.lastGoalAt = Date.now();
+}
+
+export function adjustBond(memory, delta) {
+  if (!memory) return 0;
+  const value = Number(memory.bond) || 0;
+  memory.bond = clamp(value + Number(delta || 0), 0, 100);
+  return memory.bond;
+}
+
+export function bondLabel(bond) {
+  const value = clamp(Number(bond) || 0, 0, 100);
+  if (value >= 80) return "close friend";
+  if (value >= 55) return "good friend";
+  if (value >= 30) return "friend";
+  if (value >= 10) return "friendly";
+  return "acquaintance";
+}
+
+export function addPreference(memory, kind, key) {
+  if (!memory) return;
+  if (!memory.prefs || typeof memory.prefs !== "object") memory.prefs = { foods: {}, fish: 0 };
+  if (!memory.prefs.foods || typeof memory.prefs.foods !== "object") memory.prefs.foods = {};
+  if (kind === "food" && key) {
+    const name = String(key).slice(0, 40);
+    memory.prefs.foods[name] = (Number(memory.prefs.foods[name]) || 0) + 1;
+    const keys = Object.keys(memory.prefs.foods);
+    if (keys.length > 12) delete memory.prefs.foods[keys[0]];
+  } else if (kind === "fish") {
+    memory.prefs.fish = (Number(memory.prefs.fish) || 0) + 1;
+  }
+}
+
+export function favoriteFood(memory) {
+  if (!memory || !memory.prefs || !memory.prefs.foods) return null;
+  let best = null;
+  let bestCount = 0;
+  for (const [name, count] of Object.entries(memory.prefs.foods)) {
+    if ((Number(count) || 0) > bestCount) {
+      best = name;
+      bestCount = Number(count) || 0;
+    }
+  }
+  return best;
 }
 
 function cleanFactList(raw, limit) {
@@ -202,6 +322,7 @@ function normalizePlace(raw) {
     y: Number(raw.y),
     z: Number(raw.z),
     at: Number.isFinite(Number(raw.at)) ? Number(raw.at) : Date.now(),
+    count: clamp(Math.floor(Number(raw.count) || 1), 1, 99),
   };
 }
 
@@ -253,6 +374,32 @@ export function normalizeMemory(raw) {
     memory.stats = stats;
   }
   memory.learned = normalizeLearned(raw.learned);
+  memory.bond = clamp(Number(raw.bond) || 0, 0, 100);
+  memory.lastGoalAt = Number.isFinite(Number(raw.lastGoalAt)) ? Number(raw.lastGoalAt) : 0;
+  if (raw.goal && typeof raw.goal === "object" && typeof raw.goal.id === "string") {
+    const target = Math.max(1, Math.floor(Number(raw.goal.target) || 1));
+    memory.goal = {
+      id: raw.goal.id.slice(0, 24),
+      text: typeof raw.goal.text === "string" ? raw.goal.text.slice(0, 100) : "do something worthwhile",
+      stat: typeof raw.goal.stat === "string" ? raw.goal.stat.slice(0, 24) : "builds",
+      target,
+      progress: clamp(Math.floor(Number(raw.goal.progress) || 0), 0, target),
+      createdAt: Number.isFinite(Number(raw.goal.createdAt)) ? Number(raw.goal.createdAt) : Date.now(),
+    };
+  }
+  if (raw.prefs && typeof raw.prefs === "object") {
+    if (raw.prefs.foods && typeof raw.prefs.foods === "object") {
+      const foods = {};
+      let count = 0;
+      for (const key of Object.keys(raw.prefs.foods)) {
+        if (count >= 12) break;
+        foods[String(key).slice(0, 40)] = Math.max(0, Math.floor(Number(raw.prefs.foods[key]) || 0));
+        count++;
+      }
+      memory.prefs.foods = foods;
+    }
+    memory.prefs.fish = Math.max(0, Math.floor(Number(raw.prefs.fish) || 0));
+  }
   return memory;
 }
 
@@ -262,6 +409,18 @@ export function loadMemory(entity) {
 
 export function trimMemory(memory) {
   if (!memory) return;
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  // Gentle decay: old, low-value memories fade; recent ones are kept.
+  if (memory.events.length > 4) {
+    memory.events = memory.events.filter((event) => now - event.at <= 7 * day);
+  }
+  if (memory.places.length > 3) {
+    memory.places = memory.places.filter((place) => place.kind === "player_base" || now - (place.at || 0) <= 30 * day);
+  }
+  if (memory.hazards.length > 2) {
+    memory.hazards = memory.hazards.filter((hazard) => now - (hazard.at || 0) <= 3 * day);
+  }
   if (memory.events.length > MEMORY_LIMITS.events) {
     memory.events.length = MEMORY_LIMITS.events;
   }
@@ -343,11 +502,12 @@ export function recordPlace(memory, dimensionId, location, kind, label) {
   if (!memory || !isFiniteVec(location)) return;
   const existing = memory.places.find(
     (place) =>
-      place.dim === dimensionId && horizDist(place, location) <= 3.0
+      place.dim === dimensionId && place.kind === kind && horizDist(place, location) <= 3.0
   );
   if (existing) {
     existing.at = Date.now();
     existing.label = String(label || existing.label).slice(0, 80);
+    existing.count = clamp((existing.count || 1) + 1, 1, 99);
     return;
   }
   memory.places.unshift({
@@ -358,6 +518,7 @@ export function recordPlace(memory, dimensionId, location, kind, label) {
     y: Number(location.y),
     z: Number(location.z),
     at: Date.now(),
+    count: 1,
   });
   trimMemory(memory);
 }

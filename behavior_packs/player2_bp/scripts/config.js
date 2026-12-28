@@ -485,6 +485,10 @@ export const ACTIVITY_COOLDOWNS = Object.freeze({
   wander_base: 260,
   go_home: 420,
   sleep: 600,
+  build: 500,
+  farm: 420,
+  fish: 320,
+  game: 480,
 });
 
 export const ACTIVITY_DEADLINES = Object.freeze({
@@ -501,6 +505,10 @@ export const ACTIVITY_DEADLINES = Object.freeze({
   wander_base: 400,
   go_home: 520,
   sleep: 900,
+  build: 620,
+  farm: 520,
+  fish: 320,
+  game: 600,
 });
 
 // Memory limits keep entity dynamic properties compact.

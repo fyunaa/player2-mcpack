@@ -179,6 +179,24 @@ function scanSurroundings(dimension, dimensionId, location) {
           continue;
         }
 
+        if (id === "stone" && isExposed(dimension, bx, by, bz)) {
+          resources.push({
+            dim: dimensionId,
+            x: bx,
+            y: by,
+            z: bz,
+            id,
+            kind: "stone",
+            drop: "minecraft:cobblestone",
+            itemLabel: "cobblestone",
+            label: "cobblestone",
+            count: 1,
+            dist: distance,
+            center,
+          });
+          continue;
+        }
+
         const interestLabel = interestLabelFor(id);
         if (interestLabel) {
           pois.push({
@@ -196,7 +214,8 @@ function scanSurroundings(dimension, dimensionId, location) {
     }
   }
 
-  resources.sort((a, b) => a.dist - b.dist);
+  const rank = (resource) => (resource.kind === "stone" ? 1 : 0);
+  resources.sort((a, b) => rank(a) - rank(b) || a.dist - b.dist);
   pois.sort((a, b) => a.dist - b.dist);
   return {
     resources: resources.slice(0, 8),

@@ -10,6 +10,8 @@ import {
 } from "./util.js";
 import { traitOf } from "./personality.js";
 import { getBedNearHome, getExploreMap } from "./exploration.js";
+import * as crafting from "./crafting.js";
+import * as games from "./games.js";
 
 function reasonFor(id, companion, snap, extra = {}) {
   const t = (name) => traitOf(companion.profile, name);
@@ -58,6 +60,21 @@ function reasonFor(id, companion, snap, extra = {}) {
       return "I feel like heading back for a bit.";
     case "sleep":
       return "It's late and there's a bed waiting at home.";
+    case "build":
+      if (extra.label) return `I've got an idea and the materials for ${extra.label}.`;
+      return "I feel like making something with my own two hands.";
+    case "farm":
+      if (extra.morning) return "Morning's the right time to check the crops.";
+      return "The farm could use a bit of attention.";
+    case "fish":
+      if (extra.evening) return "Evening's a fine time to sit by the water and fish.";
+      return "I wouldn't mind a quiet hour with a fishing line.";
+    case "game":
+      return extra.gameType === "race"
+        ? "I feel like a race. Let's see who's faster."
+        : extra.gameType === "hide"
+          ? "A game of hide-and-seek sounds fun."
+          : "I want to go out and explore with company.";
     default:
       return "It seemed like a good idea.";
   }
@@ -349,6 +366,87 @@ export function scoreActivities(companion, snap, nowTick) {
       score,
       label: "going to sleep at home",
       reason: reasonFor("sleep", companion, snap),
+    });
+  }
+
+  const goal = companion.memory ? companion.memory.goal : null;
+  const wants = (id) => (goal && goal.id === id ? 3.2 : 0);
+  const bond = Number(companion.memory && companion.memory.bond) || 0;
+
+  if (available("build") && needs.energy > 15) {
+    const blueprint = crafting.chooseBlueprint(companion);
+    if (blueprint) {
+      const score =
+        2 +
+        t("creativity") * 1.5 +
+        t("competitiveness") * 0.6 +
+        t("playfulness") * 0.3 -
+        t("laziness") * 0.8 +
+        wants("build");
+      candidates.push({
+        id: "build",
+        score,
+        label: `building ${blueprint.label}`,
+        reason: reasonFor("build", companion, snap, { label: blueprint.label }),
+      });
+    }
+  }
+
+  if (available("farm") && home && atHomeDim && homeDist <= 28 && needs.energy > 12) {
+    const morning = snap.timeOfDay >= 0 && snap.timeOfDay < 6000;
+    const score =
+      1 +
+      t("laziness") * 0.6 +
+      t("curiosity") * 0.3 +
+      (morning ? 3.5 : 0) +
+      wants("garden");
+    candidates.push({
+      id: "farm",
+      score,
+      label: "tending the farm",
+      reason: reasonFor("farm", companion, snap, { morning }),
+    });
+  }
+
+  if (available("fish") && map && map.waterSpots && map.waterSpots.length > 0 && needs.energy > 12) {
+    const evening = snap.timeOfDay >= 9000 && snap.timeOfDay < 13800;
+    const score =
+      1.5 +
+      t("laziness") * 0.8 +
+      t("curiosity") * 0.6 -
+      t("bravery") * 0.1 +
+      (evening ? 3.2 : 0) +
+      (snap.weather === "Rain" ? 0.8 : 0) +
+      wants("fish");
+    candidates.push({
+      id: "fish",
+      score,
+      label: "going fishing",
+      reason: reasonFor("fish", companion, snap, { evening }),
+    });
+  }
+
+  if (
+    available("game") &&
+    snap.nearestPlayer &&
+    snap.nearestDist <= 10 &&
+    needs.energy > 20
+  ) {
+    const gameType = games.pickGameType(companion);
+    const score =
+      2 +
+      t("playfulness") * 1.2 +
+      t("competitiveness") * 0.8 +
+      t("sociability") * 0.5 -
+      t("laziness") * 0.7 +
+      (bond / 100) * 2 +
+      wants("game");
+    candidates.push({
+      id: "game",
+      score,
+      label: `playing ${games.gameLabel(gameType)}`,
+      reason: reasonFor("game", companion, snap, { gameType }),
+      data: { gameType },
     });
   }
 

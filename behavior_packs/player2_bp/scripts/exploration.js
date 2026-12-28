@@ -316,6 +316,59 @@ function scanCaves(dimension, loc) {
   return results;
 }
 
+function scanWaterSpots(dimension, loc) {
+  const results = [];
+  const baseX = Math.floor(loc.x);
+  const baseY = Math.floor(loc.y);
+  const baseZ = Math.floor(loc.z);
+  for (let dx = -7; dx <= 7; dx++) {
+    for (let dz = -7; dz <= 7; dz++) {
+      const distSq = dx * dx + dz * dz;
+      if (distSq > 49 || distSq < 4) continue;
+      const x = baseX + dx;
+      const z = baseZ + dz;
+      let waterY;
+      for (let dy = -2; dy <= 1; dy++) {
+        const y = baseY + dy;
+        const id = blockIdAt(dimension, x, y, z);
+        if (!id || !isWaterId(id)) continue;
+        const above = blockIdAt(dimension, x, y + 1, z);
+        if (above === undefined || !isPassableId(above) || isWaterId(above)) continue;
+        waterY = y;
+        break;
+      }
+      if (waterY === undefined) continue;
+      let found = false;
+      for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (found) break;
+        const sx = x + ox;
+        const sz = z + oz;
+        for (let dy = -1; dy <= 1; dy++) {
+          const sy = waterY + dy;
+          const feet = blockIdAt(dimension, sx, sy, sz);
+          const head = blockIdAt(dimension, sx, sy + 1, sz);
+          const below = blockIdAt(dimension, sx, sy - 1, sz);
+          if (feet === undefined || head === undefined || below === undefined) continue;
+          if (!isPassableId(feet) || isWaterId(feet) || !isPassableId(head)) continue;
+          if (!solidId(below) || isHazardId(below)) continue;
+          const spot = { x: sx + 0.5, y: sy, z: sz + 0.5 };
+          if (!canReach(dimension, loc, spot)) continue;
+          results.push({
+            spot,
+            water: { x: x + 0.5, y: waterY, z: z + 0.5 },
+            lookAt: { x: x + 0.5, y: waterY + 0.2, z: z + 0.5 },
+            label: "a quiet fishing spot",
+          });
+          found = true;
+          break;
+        }
+      }
+    }
+  }
+  results.sort((a, b) => horizDist(a.spot, loc) - horizDist(b.spot, loc));
+  return results.slice(0, 3);
+}
+
 function scanPlayerBase(dimension, loc, companion) {
   const places = companion.memory && Array.isArray(companion.memory.places) ? companion.memory.places : [];
   let best = null;
@@ -357,6 +410,7 @@ export function updateExploreMap(companion, snap, now = system.currentTick) {
     viewpoints: [],
     caves: [],
     campfires: [],
+    waterSpots: [],
     playerBase: null,
   };
   try {
@@ -376,6 +430,11 @@ export function updateExploreMap(companion, snap, now = system.currentTick) {
   }
   try {
     map.campfires = scanCampfires(dimension, loc);
+  } catch {
+    // Ignore.
+  }
+  try {
+    map.waterSpots = scanWaterSpots(dimension, loc);
   } catch {
     // Ignore.
   }

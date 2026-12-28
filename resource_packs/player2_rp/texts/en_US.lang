@@ -1,0 +1,5 @@
+pack.name=Player 2 Resources
+pack.description=Visuals, model and animations for the Player 2 companion.
+entity.player2:companion.name=Player 2
+item.spawn_egg.entity.player2:companion.name=Player 2 Spawn Egg
+action.interact.talk=Talk

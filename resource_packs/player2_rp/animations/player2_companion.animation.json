@@ -1,0 +1,117 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.player2.idle": {
+      "loop": true,
+      "animation_length": 4.0,
+      "bones": {
+        "head": {
+          "rotation": [
+            "math.sin(query.anim_time * 1.6) * 1.0",
+            "math.sin(query.anim_time * 0.9) * 6.0",
+            0.0
+          ]
+        },
+        "body": {
+          "rotation": [
+            "math.sin(query.anim_time * 1.8) * 0.6",
+            0.0,
+            0.0
+          ]
+        },
+        "rightArm": {
+          "rotation": [
+            "math.sin(query.anim_time * 1.4) * 1.5",
+            0.0,
+            "math.sin(query.anim_time * 1.1) * 1.2 - 1.5"
+          ]
+        },
+        "leftArm": {
+          "rotation": [
+            "math.sin(query.anim_time * 1.4 + 1.5) * 1.5",
+            0.0,
+            "math.sin(query.anim_time * 1.1 + 0.8) * 1.2 + 1.5"
+          ]
+        },
+        "rightLeg": {
+          "rotation": [0.0, 0.0, 0.0]
+        },
+        "leftLeg": {
+          "rotation": [0.0, 0.0, 0.0]
+        }
+      }
+    },
+    "animation.player2.walk": {
+      "loop": true,
+      "bones": {
+        "rightLeg": {
+          "rotation": ["v.walk_swing * 38.0", 0.0, 0.0]
+        },
+        "leftLeg": {
+          "rotation": ["-v.walk_swing * 38.0", 0.0, 0.0]
+        },
+        "rightArm": {
+          "rotation": ["-v.walk_swing * 30.0", 0.0, 0.0]
+        },
+        "leftArm": {
+          "rotation": ["v.walk_swing * 30.0", 0.0, 0.0]
+        },
+        "body": {
+          "rotation": ["v.walk_bob * 1.5", 0.0, 0.0]
+        },
+        "head": {
+          "rotation": ["-v.walk_bob * 1.0", 0.0, 0.0]
+        }
+      }
+    },
+    "animation.player2.run": {
+      "loop": true,
+      "bones": {
+        "rightLeg": {
+          "rotation": ["v.walk_swing * 55.0", 0.0, 0.0]
+        },
+        "leftLeg": {
+          "rotation": ["-v.walk_swing * 55.0", 0.0, 0.0]
+        },
+        "rightArm": {
+          "rotation": ["-v.walk_swing * 48.0 - 8.0", 0.0, 2.0]
+        },
+        "leftArm": {
+          "rotation": ["v.walk_swing * 48.0 - 8.0", 0.0, -2.0]
+        },
+        "body": {
+          "rotation": ["10.0 + v.walk_bob * 2.0", 0.0, 0.0]
+        },
+        "head": {
+          "rotation": ["-8.0 - v.walk_bob", 0.0, 0.0]
+        }
+      }
+    },
+    "animation.player2.greet": {
+      "loop": false,
+      "animation_length": 2.0,
+      "override_previous_animation": true,
+      "bones": {
+        "rightArm": {
+          "rotation": {
+            "0.0": [0.0, 0.0, 0.0],
+            "0.3": [-165.0, -8.0, -12.0],
+            "0.6": [-165.0, 8.0, 18.0],
+            "0.9": [-165.0, -8.0, -12.0],
+            "1.2": [-165.0, 8.0, 18.0],
+            "1.5": [-165.0, -8.0, -12.0],
+            "2.0": [0.0, 0.0, 0.0]
+          }
+        },
+        "head": {
+          "rotation": {
+            "0.0": [0.0, 0.0, 0.0],
+            "0.3": [-4.0, 0.0, 6.0],
+            "1.5": [-4.0, 0.0, 6.0],
+            "2.0": [0.0, 0.0, 0.0]
+          }
+        }
+      }
+    }
+  }
+}

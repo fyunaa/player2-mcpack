@@ -1,0 +1,40 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Player 2 Behavior Pack",
+    "description": "An autonomous Player 2 companion with personality, perception, decisions and persistent memories.",
+    "uuid": "8f0c2b92-6a1f-4d9b-9f6b-2f8b6a1c3d10",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 26, 10]
+  },
+  "modules": [
+    {
+      "description": "Player 2 entity definition",
+      "type": "data",
+      "uuid": "6e2c0a57-3f44-4e29-b2e1-7b6a4c8d9e01",
+      "version": [1, 0, 0]
+    },
+    {
+      "description": "Player 2 Script API runtime",
+      "language": "javascript",
+      "type": "script",
+      "uuid": "c4a1d7f3-9b2e-4f60-8a3d-1e5f7c9b2a14",
+      "entry": "scripts/main.js",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "2d9e5a61-7c3b-4f18-a0e2-8b4d6c1f9a27",
+      "version": [1, 0, 0]
+    },
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    },
+    {
+      "module_name": "@minecraft/server-ui",
+      "version": "2.0.0"
+    }
+  ]
+}

@@ -1,0 +1,199 @@
+// Utility-based decision making. Every activity gets a score derived from the
+// companion's traits, current needs, surroundings and simple memory. The highest
+// scoring available activity wins; a tiny amount of noise and a penalty for
+// repeating the last activity keep life varied without making choices random.
+
+import {
+  getInventoryCount,
+  hoursSince,
+} from "./util.js";
+import { traitOf } from "./personality.js";
+
+function reasonFor(id, companion, snap, extra = {}) {
+  const t = (name) => traitOf(companion.profile, name);
+  const needs = companion.state.needs;
+  switch (id) {
+    case "wander":
+      if (t("playfulness") >= 7) return "I feel like stretching my legs and seeing what's around.";
+      if (t("laziness") >= 7) return "A slow stroll sounds about my speed.";
+      return "I just feel like stretching my legs.";
+    case "explore":
+      if (extra.hasPoi) return "Something nearby caught my eye.";
+      if (snap.isNight && t("bravery") >= 6) return "The night has a different look to it. I want to see.";
+      return "I want to see what's over the next rise.";
+    case "gather":
+      if (extra.inventoryCount < 6) return "Our supplies are looking a little thin.";
+      if (t("competitiveness") >= 7) return "I feel like getting something done with my own two hands.";
+      return "I feel like collecting something useful.";
+    case "rest":
+      if (needs.energy < 30) return "I'm running low on energy.";
+      if (snap.isNight) return "It's getting dark and I'd rather take it easy.";
+      if (t("laziness") >= 7) return "I'm a firm believer in pacing myself.";
+      return "A short break sounds nice.";
+    case "hang_around_player":
+      if (needs.social > 60) return "I could use some company.";
+      return "I feel like being around someone for a bit.";
+    case "greet":
+      return "I haven't said hello in a while.";
+    default:
+      return "It seemed like a good idea.";
+  }
+}
+
+export function scoreActivities(companion, snap, nowTick) {
+  const t = (name) => traitOf(companion.profile, name);
+  const needs = companion.state.needs;
+  const nowMs = Date.now();
+  const candidates = [];
+  const last = companion.lastActivityId;
+  const cooldowns = companion.cooldowns || {};
+
+  const available = (id) => nowTick >= (cooldowns[id] || 0);
+
+  // --- Wander ---------------------------------------------------------------
+  if (available("wander")) {
+    let score =
+      6 +
+      t("curiosity") * 1.0 +
+      t("playfulness") * 0.8 +
+      t("creativity") * 0.2 +
+      t("mischievousness") * 0.45 -
+      t("laziness") * 0.9 +
+      (100 - needs.energy) * 0.03;
+    candidates.push({
+      id: "wander",
+      score,
+      label: "going for a wander",
+      reason: reasonFor("wander", companion, snap),
+    });
+  }
+
+  // --- Explore a nearby point ----------------------------------------------
+  if (available("explore") && needs.energy > 10) {
+    const hasPoi = snap.pois.length > 0;
+    let score =
+      2 +
+      t("curiosity") * 2.0 +
+      t("creativity") * 0.35 +
+      t("bravery") * 0.55 -
+      t("laziness") * 0.7 +
+      needs.curiosity * 0.1 +
+      (hasPoi ? 3.0 : 0) +
+      (snap.timeLabel === "day" ? 1.0 : -(1 - t("bravery") / 10) * 2.5);
+    if (!hasPoi) score -= 1.5;
+    candidates.push({
+      id: "explore",
+      score,
+      label: hasPoi
+        ? `taking a closer look at ${snap.pois[0].label}`
+        : "going for a short explore",
+      reason: reasonFor("explore", companion, snap, { hasPoi }),
+    });
+  }
+
+  // --- Gather exposed resources --------------------------------------------
+  if (available("gather") && snap.resources.length > 0 && needs.energy > 12) {
+    const inventoryCount = getInventoryCount(companion.entity);
+    const supplyNeed =
+      inventoryCount < 4 ? 7 : inventoryCount < 10 ? 3 : inventoryCount < 20 ? 0 : -5;
+    let score =
+      3 +
+      t("creativity") * 1.15 +
+      t("competitiveness") * 0.8 +
+      t("curiosity") * 0.35 -
+      t("laziness") * 0.9 +
+      supplyNeed +
+      (snap.resources.length > 2 ? 2 : 0);
+    candidates.push({
+      id: "gather",
+      score,
+      label: `going to gather ${snap.resources[0].label}`,
+      reason: reasonFor("gather", companion, snap, { inventoryCount }),
+    });
+  }
+
+  // --- Rest -----------------------------------------------------------------
+  if (available("rest")) {
+    let score =
+      6 +
+      t("laziness") * 1.6 +
+      (100 - needs.energy) * 0.28 +
+      (snap.isNight ? 3.0 + t("laziness") * 0.4 : 0) -
+      t("mischievousness") * 0.1;
+    if (snap.health.fraction < 0.55) score += (1 - snap.health.fraction) * 9;
+    if (needs.social > 70) score -= t("sociability") * 0.3;
+    if (needs.energy > 92) score *= 0.55;
+    candidates.push({
+      id: "rest",
+      score,
+      label: "taking a rest",
+      reason: reasonFor("rest", companion, snap),
+    });
+  }
+
+  // --- Hang around the player ----------------------------------------------
+  if (
+    available("hang_around_player") &&
+    snap.nearestPlayer &&
+    snap.nearestDist <= 14 &&
+    needs.energy > 8
+  ) {
+    let score =
+      1 +
+      t("sociability") * 1.8 +
+      t("playfulness") * 0.45 +
+      t("mischievousness") * 0.25 -
+      t("laziness") * 0.35 +
+      needs.social * 0.09 +
+      (hoursSince(companion.state.lastHangAt, nowMs) > 0.4 ? 2.0 : 0) +
+      (snap.playerLookingAtMe ? 1.0 : 0) +
+      (companion.memory.stats && companion.memory.stats.hangs > 0 ? 0.8 : 0);
+    if (needs.social < 18) score -= 3;
+    candidates.push({
+      id: "hang_around_player",
+      score,
+      label: `hanging around ${snap.nearestPlayer.name}`,
+      reason: reasonFor("hang_around_player", companion, snap),
+    });
+  }
+
+  // --- Greet the player -----------------------------------------------------
+  if (
+    available("greet") &&
+    snap.nearestPlayer &&
+    snap.nearestDist <= 8.5 &&
+    nowMs - (companion.state.lastGreetAt || 0) > 28000
+  ) {
+    let score =
+      4 +
+      t("sociability") * 1.2 +
+      t("playfulness") * 0.7 +
+      t("mischievousness") * 0.45 -
+      t("laziness") * 0.25 +
+      (nowMs - (companion.state.lastGreetAt || 0) > 90000 ? 4.0 : 0) +
+      (snap.playerLookingAtMe ? 1.5 : 0) +
+      (companion.memory.stats && companion.memory.stats.greets === 0 ? 3.0 : 0.3);
+    candidates.push({
+      id: "greet",
+      score,
+      label: `saying hi to ${snap.nearestPlayer.name}`,
+      reason: reasonFor("greet", companion, snap),
+    });
+  }
+
+  for (const candidate of candidates) {
+    candidate.score += (Math.random() - 0.5) * 1.6;
+    if (candidate.id === last) candidate.score -= 6;
+    candidate.score = Math.max(0, candidate.score);
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates;
+}
+
+export function chooseActivity(companion, snap, nowTick) {
+  const candidates = scoreActivities(companion, snap, nowTick);
+  if (candidates.length === 0) return null;
+  const best = candidates[0];
+  if (best.score < 1.5) return null;
+  return best;
+}

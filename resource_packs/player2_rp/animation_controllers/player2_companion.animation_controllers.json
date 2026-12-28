@@ -1,0 +1,46 @@
+{
+  "format_version": "1.10.0",
+  "animation_controllers": {
+    "controller.animation.player2.locomotion": {
+      "initial_state": "idle",
+      "states": {
+        "idle": {
+          "animations": ["idle"],
+          "blend_transition": 0.2,
+          "transitions": [
+            {
+              "run": "query.property('player2:rushing') && query.modified_move_speed > 0.015"
+            },
+            {
+              "walk": "query.modified_move_speed > 0.015"
+            }
+          ]
+        },
+        "walk": {
+          "animations": ["walk"],
+          "blend_transition": 0.2,
+          "transitions": [
+            {
+              "run": "query.property('player2:rushing')"
+            },
+            {
+              "idle": "query.modified_move_speed <= 0.01"
+            }
+          ]
+        },
+        "run": {
+          "animations": ["run"],
+          "blend_transition": 0.2,
+          "transitions": [
+            {
+              "walk": "!query.property('player2:rushing') && query.modified_move_speed > 0.015"
+            },
+            {
+              "idle": "query.modified_move_speed <= 0.01"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

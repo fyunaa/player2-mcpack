@@ -1,0 +1,65 @@
+name: Build Add-On
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate packs and references
+        run: python3 tools/build_mcpack.py --check
+
+      - name: Syntax-check Script API modules
+        run: |
+          set -e
+          tmp=$(mktemp -d)
+          for f in behavior_packs/player2_bp/scripts/*.js; do
+            cp "$f" "$tmp/$(basename "${f%.js}").mjs"
+          done
+          for f in "$tmp"/*.mjs; do
+            node --check "$f"
+          done
+          echo "checked $(ls "$tmp"/*.mjs | wc -l) scripts"
+
+      - name: Build .mcaddon and .mcpack files
+        run: python3 tools/build_mcpack.py
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Player2-mcaddon
+          path: |
+            build/Player2.mcaddon
+            build/Player2-BP.mcpack
+            build/Player2-RP.mcpack
+
+      - name: Publish release with add-on files
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Player 2 v1.0.0
+          fail_on_unmatched_files: true
+          body: |
+            Player 2 is an autonomous humanoid companion for Minecraft Bedrock Edition who lives in the world with his own name, traits, needs, memories and decisions.
+
+            ## Install
+            1. Download `Player2.mcaddon` and open it with Minecraft (on iOS/iPadOS open the downloaded file from the Files app or tap it in Safari; on Android open it from Downloads; on Windows double-click it). It installs both packs at once.
+            2. Edit your world and activate the Player 2 Behavior Pack and Resource Pack. No experiments are needed.
+            3. Find the Player 2 Spawn Egg in Creative or run `/summon player2:companion` on solid ground.
+            4. Use the Interact prompt (right-click on PC) to talk to it.
+
+            `Player2-BP.mcpack` and `Player2-RP.mcpack` are the behavior and resource packs separately if you prefer to install each on its own.
+
+            Requires Minecraft Bedrock Edition 1.26.10 or newer.
+          files: |
+            build/Player2.mcaddon
+            build/Player2-BP.mcpack
+            build/Player2-RP.mcpack

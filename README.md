@@ -318,8 +318,11 @@ Activity utility weights live in `scripts/brain.js`; line pools live in
 
 ## In-game verification checklist
 
-Because a Bedrock world cannot be launched from this repository environment, use
-this checklist after installing the packs:
+`.github/workflows/bds-check.yml` runs the packs on the current Bedrock Dedicated
+Server, spawns a Player 2 through the Script API and checks that the entity
+registers, that the runtime adopts it and sets its name tag, and that the content
+log stays clean. Use this checklist on a phone or PC client for the things only
+a client can show:
 
 1. World loads with no script errors in the Content Log; both packs are active
    and no experiments are enabled.

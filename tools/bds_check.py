@@ -365,8 +365,10 @@ def main():
         failures.append("script did not confirm spawning player2:companion")
     if "[p2test] spawned minecraft:pig" not in lowered:
         failures.append("script harness did not run or could not spawn the control pig")
-    if "profile={" not in lowered:
-        failures.append("Player 2 runtime did not adopt the spawned companion (no profile stored)")
+    if "companions in world: 1" not in lowered:
+        failures.append("expected exactly one Player 2 companion in the world")
+    if "companion nametag=\u00a7b" not in lowered:
+        failures.append("Player 2 runtime did not adopt the spawned companion (no name tag set)")
 
     print("=== Server commands ===", flush=True)
     for line in lines:

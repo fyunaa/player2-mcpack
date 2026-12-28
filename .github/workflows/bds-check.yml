@@ -15,7 +15,7 @@ jobs:
         run: |
           set -e
           mkdir -p bds
-          curl -fsSL -o bds.zip https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip
+          curl --http1.1 --retry 5 --retry-delay 3 --retry-all-errors -fsSL -o bds.zip https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip
           unzip -q bds.zip -d bds
           chmod +x bds/bedrock_server
           ls bds

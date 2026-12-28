@@ -54,21 +54,22 @@ HARNESS_MANIFEST = {
 HARNESS_SCRIPT = """import { system, world } from "@minecraft/server";
 
 system.run(() => {
-  let spawn;
-  try {
-    spawn = world.getDefaultSpawnLocation();
-  } catch {
-    spawn = { x: 0, y: 80, z: 0 };
-  }
   const dim = world.getDimension("overworld");
+  let ground = "unknown";
+  try {
+    const block = dim.getBlock({ x: 0, y: 70, z: 0 });
+    ground = block ? block.typeId : "unloaded";
+  } catch (error) {
+    ground = "error " + error;
+  }
+  console.warn("[P2TEST] chunk probe at 0,70,0 -> " + ground);
   const jobs = [
-    ["minecraft:zombie", 3],
-    ["player2:companion", 5],
+    ["minecraft:zombie", 0.5],
+    ["player2:companion", 2.5],
   ];
-  for (const [id, dx] of jobs) {
+  for (const [id, x] of jobs) {
     try {
-      const loc = { x: spawn.x + dx, y: spawn.y + 2, z: spawn.z };
-      const entity = dim.spawnEntity(id, loc);
+      const entity = dim.spawnEntity(id, { x: x, y: 80, z: 0.5 });
       console.warn("[P2TEST] spawned " + id + " -> " + (entity ? entity.typeId : "null"));
       if (entity) entity.addTag("p2test");
     } catch (error) {
@@ -327,6 +328,8 @@ def main():
         failures.append("no mention of player2:companion in server output or content log")
     if "[p2test] failed to spawn player2:companion" in lowered:
         failures.append("script could not spawn player2:companion")
+    if "[p2test] spawned player2:companion" not in lowered:
+        failures.append("script did not confirm spawning player2:companion")
     if "[p2test] spawned minecraft:zombie" not in lowered:
         failures.append("script harness did not run or could not spawn the control zombie")
 

@@ -193,6 +193,9 @@ def main():
             "online-mode": "false",
             "white-list": "false",
             "compression-threshold": "1",
+            "content-log-console-output-enabled": "true",
+            "content-log-file-enabled": "true",
+            "content-log-level": "info",
         },
     )
 

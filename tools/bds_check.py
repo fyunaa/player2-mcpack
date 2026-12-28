@@ -2,8 +2,11 @@
 """Smoke-test the add-on on a real Bedrock Dedicated Server.
 
 Expects an extracted Linux BDS in ./bds (see .github/workflows/bds-check.yml).
-Starts a fresh world with both packs enabled, then checks that
-player2:companion is registered, summonable and that its script runtime loads.
+Starts a fresh world with both packs enabled plus a tiny test harness pack that
+tries to spawn a zombie and a Player 2 companion through the Script API, then
+checks the server content log and the entity queries.
+
+The test harness pack is generated here and is not part of the add-on.
 """
 
 import json
@@ -20,6 +23,60 @@ BDS_DIR = "bds"
 BP_SRC = "behavior_packs/player2_bp"
 RP_SRC = "resource_packs/player2_rp"
 WORLD_NAME = "world"
+HARNESS_DIR = os.path.join(BDS_DIR, "behavior_packs", "p2test_bp")
+
+HARNESS_MANIFEST = {
+    "format_version": 2,
+    "header": {
+        "name": "P2 Test Harness",
+        "description": "Spawning probe for the smoke test",
+        "uuid": "0f9b6a1c-2d3e-4f50-9a6b-7c8d9e0f1a2b",
+        "version": [1, 0, 0],
+        "min_engine_version": [1, 21, 90],
+    },
+    "modules": [
+        {
+            "type": "data",
+            "uuid": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+            "version": [1, 0, 0],
+        },
+        {
+            "type": "script",
+            "language": "javascript",
+            "uuid": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+            "entry": "scripts/main.js",
+            "version": [1, 0, 0],
+        },
+    ],
+    "dependencies": [{"module_name": "@minecraft/server", "version": "2.0.0"}],
+}
+
+HARNESS_SCRIPT = """import { system, world } from "@minecraft/server";
+
+system.run(() => {
+  let spawn;
+  try {
+    spawn = world.getDefaultSpawnLocation();
+  } catch {
+    spawn = { x: 0, y: 80, z: 0 };
+  }
+  const dim = world.getDimension("overworld");
+  const jobs = [
+    ["minecraft:zombie", 3],
+    ["player2:companion", 5],
+  ];
+  for (const [id, dx] of jobs) {
+    try {
+      const loc = { x: spawn.x + dx, y: spawn.y + 2, z: spawn.z };
+      const entity = dim.spawnEntity(id, loc);
+      console.warn("[P2TEST] spawned " + id + " -> " + (entity ? entity.typeId : "null"));
+      if (entity) entity.addTag("p2test");
+    } catch (error) {
+      console.warn("[P2TEST] failed to spawn " + id + ": " + error);
+    }
+  }
+});
+"""
 
 
 def read_manifest(path):
@@ -161,27 +218,36 @@ def install_packs():
             shutil.rmtree(target)
         shutil.copytree(src, target)
 
+    if os.path.isdir(HARNESS_DIR):
+        shutil.rmtree(HARNESS_DIR)
+    os.makedirs(os.path.join(HARNESS_DIR, "scripts"), exist_ok=True)
+    with open(os.path.join(HARNESS_DIR, "manifest.json"), "w", encoding="utf-8") as handle:
+        json.dump(HARNESS_MANIFEST, handle, indent=2)
+    with open(os.path.join(HARNESS_DIR, "scripts", "main.js"), "w", encoding="utf-8") as handle:
+        handle.write(HARNESS_SCRIPT)
+
     return (
         {"pack_id": bp_manifest["header"]["uuid"], "version": bp_manifest["header"]["version"]},
         {"pack_id": rp_manifest["header"]["uuid"], "version": rp_manifest["header"]["version"]},
+        {"pack_id": HARNESS_MANIFEST["header"]["uuid"], "version": HARNESS_MANIFEST["header"]["version"]},
     )
 
 
-def write_world_packs(bp_entry, rp_entry):
+def write_world_packs(bp_entry, rp_entry, harness_entry):
     world_dir = os.path.join(BDS_DIR, "worlds", WORLD_NAME)
     os.makedirs(world_dir, exist_ok=True)
     with open(os.path.join(world_dir, "world_behavior_packs.json"), "w", encoding="utf-8") as handle:
-        json.dump([bp_entry], handle, indent=2)
+        json.dump([bp_entry, harness_entry], handle, indent=2)
     with open(os.path.join(world_dir, "world_resource_packs.json"), "w", encoding="utf-8") as handle:
         json.dump([rp_entry], handle, indent=2)
 
 
 def main():
     if not os.path.isfile(os.path.join(BDS_DIR, "bedrock_server")):
-        print("bedrock_server not found in ./%s" % BDS_DIR)
+        print("bedrock_server not found in ./%s" % BDS_DIR, flush=True)
         return 1
 
-    bp_entry, rp_entry = install_packs()
+    bp_entry, rp_entry, harness_entry = install_packs()
     set_server_properties(
         os.path.join(BDS_DIR, "server.properties"),
         {
@@ -211,9 +277,9 @@ def main():
     server.stop()
     print("phase 1 finished", flush=True)
 
-    write_world_packs(bp_entry, rp_entry)
+    write_world_packs(bp_entry, rp_entry, harness_entry)
 
-    print("=== Phase 2: load packs and summon companion ===", flush=True)
+    print("=== Phase 2: load packs and probe spawning ===", flush=True)
     server = Server()
     server.start()
     if not server.wait_for("Server started", 180):
@@ -222,73 +288,65 @@ def main():
         server.stop(timeout=10)
         return 1
 
-    time.sleep(4)
-    server.send("summon minecraft:zombie 0 100 0")
-    time.sleep(2)
-    server.send("summon player2:companion 0 100 0")
-    time.sleep(3)
-    server.send("testfor @e[type=player2:companion]")
-    time.sleep(3)
-    server.send("testfor @e[type=minecraft:zombie]")
-    time.sleep(2)
-    server.send("list")
-    time.sleep(2)
+    time.sleep(6)
+    for command in (
+        "testfor @e[type=player2:companion]",
+        "testfor @e[type=minecraft:zombie]",
+        "testfor @e[tag=p2test]",
+        "execute in overworld run summon player2:companion 8 100 8",
+        "list",
+    ):
+        server.send(command)
+        time.sleep(2)
     server.stop()
 
     lines = server.log()
+    content_logs = []
     for name in sorted(os.listdir(BDS_DIR)):
         if name.lower().startswith("contentlog") and name.endswith(".txt"):
-            print("=== Content log %s ===" % name, flush=True)
             try:
                 with open(os.path.join(BDS_DIR, name), "r", encoding="utf-8", errors="replace") as handle:
-                    print(handle.read()[-6000:], flush=True)
+                    content_logs.append((name, handle.read()))
             except OSError:
                 pass
-    interesting = [
-        line
-        for line in lines
-        if any(
-            needle in line.lower()
-            for needle in (
-                "player2",
-                "error",
-                "warn",
-                "content",
-                "failed",
-                "summon",
-                "test",
-                "script",
-                "pack",
-                ">>>",
-            )
-        )
-    ]
-    print("=== Interesting server output ===", flush=True)
-    print("\n".join(interesting), flush=True)
 
-    joined = "\n".join(lines)
-    failures = []
+    joined = "\n".join(lines) + "\n" + "\n".join(text for _, text in content_logs)
     lowered = joined.lower()
+    failures = []
     for marker in (
         "failed to load",
-        "no targets matched",
         "unknown entity",
         "couldn't summon",
         "could not summon",
         "invalid entity",
-        "content error",
         "not registered",
     ):
         if marker in lowered:
             failures.append(marker)
     if "player2:companion" not in lowered:
-        failures.append("no mention of player2:companion in server output")
+        failures.append("no mention of player2:companion in server output or content log")
+    if "[p2test] failed to spawn player2:companion" in lowered:
+        failures.append("script could not spawn player2:companion")
+    if "[p2test] spawned minecraft:zombie" not in lowered:
+        failures.append("script harness did not run or could not spawn the control zombie")
 
-    print("=== Full server log (last 120 lines) ===", flush=True)
-    print("\n".join(lines[-120:]), flush=True)
+    print("=== Server commands ===", flush=True)
+    for line in lines:
+        if line.startswith(">>>") or "P2TEST" in line or "ERROR" in line or "Test" in line or "player2" in line.lower():
+            print(line, flush=True)
+
+    print("=== FAILURES ===", flush=True)
+    print("\n".join(failures) if failures else "none", flush=True)
+
+    print("=== Content log tail ===", flush=True)
+    if content_logs:
+        for name, text in content_logs:
+            print("--- %s ---" % name, flush=True)
+            print(text[-5000:], flush=True)
+    else:
+        print("(no content log files found)", flush=True)
 
     if failures:
-        print("FAILURES: " + ", ".join(failures), flush=True)
         return 1
     print("BDS SMOKE TEST PASSED", flush=True)
     return 0

@@ -81,6 +81,7 @@ export function recordGameResult(companion, type, partnerName, result) {
   memoryStore.bumpStat(companion.memory, "gamesPlayed");
   if (result === "won") memoryStore.bumpStat(companion.memory, "gamesWon");
   memoryStore.adjustBond(companion.memory, result === "won" || result === "lost" ? 4 : 3);
+  companion.lastGame = { type, result, at: Date.now() };
   companion.markDirty("memory");
 }
 

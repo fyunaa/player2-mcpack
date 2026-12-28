@@ -1167,6 +1167,22 @@ export function raceIntroLine(companion) {
   ]);
 }
 
+export function raceCheatLine(companion) {
+  return pickLine(companion, [
+    "Ready... set... go! Wait — did I start early? I hadn't noticed.",
+    "Three... two... go! What? You were still counting?",
+    "Ready... set... go! I'll give you a head start. Or maybe I won't.",
+  ]);
+}
+
+export function rematchIntroLine(companion, playerName) {
+  return pickLine(companion, [
+    "Rematch, {player}! I've been thinking about that last race.",
+    "Oh, you're back for another go, {player}? Good. Ready... go!",
+    "{player}! Perfect timing. I owe you a rematch.",
+  ], { player: playerName || "friend" });
+}
+
 export function raceWinLine(companion, playerName) {
   return pickLine(companion, [
     `Ha! I win! Good race though, ${player}.`,

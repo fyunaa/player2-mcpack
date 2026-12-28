@@ -2200,11 +2200,20 @@ function startGame(comp, a, snap) {
     }
     a.data.phase = "countdown";
     a.data.finish = finishSpot;
-    a.data.goAt = now + 50;
+    const rematch =
+      comp.lastGame && comp.lastGame.type === "race" && comp.lastGame.result === "lost";
+    const cheat = traitOf(comp.profile, "mischievousness") >= 7 && Math.random() < 0.35;
+    a.data.goAt = now + (cheat ? 22 : 50);
     comp.navigator.stop();
     comp.navStatus = "idle";
     facePoint(comp.entity, finishSpot.spot);
-    dialogue.sendTo(comp, dialogue.raceIntroLine(comp), player);
+    if (rematch) {
+      dialogue.sendTo(comp, dialogue.rematchIntroLine(comp, player.name || "friend"), player);
+    } else if (cheat) {
+      dialogue.sendTo(comp, dialogue.raceCheatLine(comp), player);
+    } else {
+      dialogue.sendTo(comp, dialogue.raceIntroLine(comp), player);
+    }
     comp.currentThought = `racing ${player.name}`;
     return;
   }

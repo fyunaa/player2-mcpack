@@ -316,7 +316,9 @@ break because of absolute tick parity.
   food, torches, seeds, coal and sticks.
 - **Games**: races to a finish line 10–22 blocks away, hide-and-seek as either
   seeker or hider (with warm/cold hints while it hides) and shared expeditions
-  where it follows you, places torches in dark places and keeps watch.
+  where it follows you, places torches in dark places and keeps watch. Very
+  mischievous companions sometimes sneak an early start in a race, and losing a
+  game makes them much more likely to accept a rematch.
 - **Friendship and gifts**: a bond builds over time from games, expeditions,
   conversation, gifts, cooking together and helping. Friends occasionally hand
   you an item they think you will like (matching things you have said you like

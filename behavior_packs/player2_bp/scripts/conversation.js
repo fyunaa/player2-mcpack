@@ -852,7 +852,11 @@ export function respond(companion, player, rawText, snap) {
           "Give me a moment to finish what I'm doing, then I'm all yours.",
         ]), []);
       }
-      const willingness = gameWillingness(companion, gameType);
+      const rematch =
+        companion.lastGame &&
+        companion.lastGame.result === "lost" &&
+        companion.lastGame.type === gameType;
+      const willingness = gameWillingness(companion, gameType) + (rematch ? 1.2 : 0);
       const bar = 2.2 + Math.random() * 2.5;
       if (willingness < bar - 0.8) {
         return finish(companion, session, ctx, pick([
@@ -880,12 +884,19 @@ export function respond(companion, player, rawText, snap) {
       }
       companion.markDirty("state");
       session.lastIntent = "game";
-      return finish(companion, session, ctx, pick([
-        "You're on!",
-        "Oh, it's on now.",
-        "Gladly. Let's see what you've got.",
-        "Finally, something fun. Let's go!",
-      ]), []);
+      const acceptLines = rematch
+        ? [
+            "Rematch? Absolutely — I owe you one.",
+            "You're on. I've been thinking about that last one.",
+            "Gladly. This time it goes differently.",
+          ]
+        : [
+            "You're on!",
+            "Oh, it's on now.",
+            "Gladly. Let's see what you've got.",
+            "Finally, something fun. Let's go!",
+          ];
+      return finish(companion, session, ctx, pick(acceptLines), []);
     }
 
     const planMatch = text.match(/\b(?:let's|lets|we should|we could|i will|i'll|i'm going to|i am going to|i want to|i wanna)\s+(.+)$/i);

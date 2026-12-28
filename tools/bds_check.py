@@ -53,30 +53,34 @@ HARNESS_MANIFEST = {
 
 HARNESS_SCRIPT = """import { system, world } from "@minecraft/server";
 
-system.run(() => {
+let attempts = 0;
+const timer = system.runInterval(() => {
+  attempts++;
   const dim = world.getDimension("overworld");
-  let ground = "unknown";
-  try {
-    const block = dim.getBlock({ x: 0, y: 70, z: 0 });
-    ground = block ? block.typeId : "unloaded";
-  } catch (error) {
-    ground = "error " + error;
-  }
-  console.warn("[P2TEST] chunk probe at 0,70,0 -> " + ground);
   const jobs = [
     ["minecraft:zombie", 0.5],
     ["player2:companion", 2.5],
   ];
+  let pending = 0;
   for (const [id, x] of jobs) {
     try {
       const entity = dim.spawnEntity(id, { x: x, y: 80, z: 0.5 });
       console.warn("[P2TEST] spawned " + id + " -> " + (entity ? entity.typeId : "null"));
       if (entity) entity.addTag("p2test");
     } catch (error) {
-      console.warn("[P2TEST] failed to spawn " + id + ": " + error);
+      const text = String(error);
+      if (text.includes("UnloadedChunk")) {
+        pending++;
+      } else {
+        console.warn("[P2TEST] failed to spawn " + id + ": " + error);
+      }
     }
   }
-});
+  if (!pending || attempts >= 15) {
+    if (pending) console.warn("[P2TEST] gave up: chunk never loaded");
+    system.clearRun(timer);
+  }
+}, 20);
 """
 
 
@@ -289,12 +293,13 @@ def main():
         server.stop(timeout=10)
         return 1
 
-    time.sleep(6)
+    time.sleep(1)
+    server.send("execute in overworld run tickingarea add 0 70 0 15 70 15 p2test")
+    time.sleep(10)
     for command in (
         "testfor @e[type=player2:companion]",
         "testfor @e[type=minecraft:zombie]",
         "testfor @e[tag=p2test]",
-        "execute in overworld run summon player2:companion 8 100 8",
         "list",
     ):
         server.send(command)

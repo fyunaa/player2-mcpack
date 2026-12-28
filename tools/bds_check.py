@@ -60,7 +60,7 @@ class Server:
         self.pending = b""
 
     def start(self):
-        exe = os.path.join(BDS_DIR, "bedrock_server")
+        exe = os.path.abspath(os.path.join(BDS_DIR, "bedrock_server"))
         env = dict(os.environ)
         env["LD_LIBRARY_PATH"] = "." + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
         master, slave = pty.openpty()

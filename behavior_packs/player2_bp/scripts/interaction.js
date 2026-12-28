@@ -1,17 +1,15 @@
-// Interaction dialogue: right-click / Interact on Player 2 opens a compact
-// context-aware conversation form. Questions are answered using the companion's
-// current activity, mood, memories and personality, and every answer goes through
-// the same no-repeat line picker used by spoken lines.
+// Interaction dialogue: right-click / Interact on Player 2 opens a compact menu
+// with quick questions plus "Say something..." which opens a free-text chat box.
+// Free typed messages go through the conversation engine, so players can talk
+// to a companion about anything; the answers are spoken in chat and the menu
+// reopens so the conversation can keep going.
 
 import { system } from "@minecraft/server";
-import { ActionFormData } from "@minecraft/server-ui";
+import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { COLORS, COMPANION_ID, TIMING } from "./config.js";
+import * as conversation from "./conversation.js";
 import * as dialogue from "./dialogue.js";
-import {
-  clamp,
-  dist3,
-  entityHead,
-} from "./util.js";
+import { clamp, dist3, entityHead } from "./util.js";
 
 const busyPlayers = new Map();
 const lastOpenByPair = new Map();
@@ -37,6 +35,111 @@ function clearBusySoon(playerId) {
   busyPlayers.set(playerId, system.currentTick + 4);
 }
 
+function facePlayer(companion, player) {
+  try {
+    companion.entity.lookAt(entityHead(player));
+  } catch {
+    // Facing the player is cosmetic.
+  }
+  companion.lookTarget = {
+    kind: "player",
+    entity: player,
+    priority: 12,
+    reason: "talking",
+  };
+  companion.lookUntil = system.currentTick + 70;
+  companion.nextLookApplyTick = system.currentTick + 20;
+}
+
+function sendReply(player, companion, line) {
+  if (!line) return;
+  facePlayer(companion, player);
+  dialogue.sendTo(companion, line, player);
+}
+
+function handleQuickResponse(player, companion, selection) {
+  try {
+    if (selection === 1) {
+      return dialogue.activityAnswer(companion, companion.perception);
+    }
+    if (selection === 2) {
+      return dialogue.moodAnswer(companion, companion.perception);
+    }
+    if (selection === 3) {
+      return dialogue.smallTalkAnswer(companion, companion.perception, player);
+    }
+    if (selection === 4) {
+      conversation.resetConversation(companion, player);
+      return dialogue.goodbyeLine(companion, {
+        name: dialogue.playerDisplayName(companion, player),
+      });
+    }
+  } catch {
+    // A broken pool should never take down the interaction.
+  }
+  return "";
+}
+
+function reopenMenu(player, companion) {
+  system.run(() => {
+    try {
+      if (!player || !player.isValid) return;
+      if (!companion || !companion.entity || !companion.entity.isValid) return;
+      busyPlayers.delete(player.id);
+      openDialogue(player, companion, null, { force: true });
+    } catch {
+      // If the menu cannot be reopened immediately, the player can interact again.
+    }
+  });
+}
+
+function openChatBox(player, companion) {
+  if (!player || !player.isValid || !companion) return;
+  const state = playerCanChat(player, companion, 24);
+  if (!state.ok) return;
+  const name = companion.profile.name;
+  busyPlayers.set(player.id, system.currentTick + 20);
+
+  const form = new ModalFormData()
+    .title(`Talk to ${name}`)
+    .textField("Your message", "Type anything…", "");
+
+  try {
+    form
+      .show(player)
+      .then((response) => {
+        try {
+          clearBusySoon(player.id);
+          if (!response || response.canceled) return;
+          const raw = Array.isArray(response.formValues) ? response.formValues[0] : "";
+          const text = typeof raw === "string" ? raw.trim() : "";
+          if (!text) {
+            reopenMenu(player, companion);
+            return;
+          }
+          const reply = conversation.respond(companion, player, text, companion.perception);
+          if (reply) {
+            sendReply(player, companion, reply);
+            try {
+              companion.state.needs.social = clamp(companion.state.needs.social - 2.5, 0, 100);
+              companion.markDirty("state");
+            } catch {
+              // Social bookkeeping is optional.
+            }
+          }
+          reopenMenu(player, companion);
+        } catch {
+          clearBusySoon(player.id);
+        }
+      })
+      .catch(() => {
+        clearBusySoon(player.id);
+      });
+  } catch {
+    clearBusySoon(player.id);
+  }
+}
+
 function handleResponse(player, companion, response) {
   try {
     clearBusySoon(player.id);
@@ -57,46 +160,31 @@ function handleResponse(player, companion, response) {
     }
 
     const selection = response.selection;
-    let line;
     if (selection === 0) {
-      line = dialogue.activityAnswer(companion, companion.perception);
-    } else if (selection === 1) {
-      line = dialogue.moodAnswer(companion, companion.perception);
-    } else if (selection === 2) {
-      line = dialogue.smallTalkAnswer(companion, companion.perception, player);
-      companion.state.needs.social = clamp(companion.state.needs.social - 4, 0, 100);
-      companion.markDirty("state");
-    } else if (selection === 3) {
-      line = dialogue.goodbyeLine(companion, player);
-    } else {
+      openChatBox(player, companion);
       return;
     }
 
+    const line = handleQuickResponse(player, companion, selection);
     if (!line) return;
-    try {
-      companion.entity.lookAt(entityHead(player));
-    } catch {
-      // Facing the player is cosmetic.
+    sendReply(player, companion, line);
+    if (selection === 3) {
+      try {
+        companion.state.needs.social = clamp(companion.state.needs.social - 4, 0, 100);
+        companion.markDirty("state");
+      } catch {
+        // Social bookkeeping is optional.
+      }
     }
-    companion.lookTarget = {
-      kind: "player",
-      entity: player,
-      priority: 12,
-      reason: "talking",
-    };
-    companion.lookUntil = system.currentTick + 70;
-    companion.nextLookApplyTick = system.currentTick + 20;
-
-    dialogue.sendTo(companion, line, player);
   } catch {
     // Never let a corrupt form response break the companion loop.
   }
 }
 
-export function openDialogue(player, companion, openingText) {
+export function openDialogue(player, companion, openingText, options = {}) {
   if (!player || !player.isValid || !companion) return;
   const now = system.currentTick;
-  if ((busyPlayers.get(player.id) || -1) > now) return;
+  if (!options.force && (busyPlayers.get(player.id) || -1) > now) return;
 
   const state = playerCanChat(player, companion, 20);
   if (!state.ok) return;
@@ -105,17 +193,13 @@ export function openDialogue(player, companion, openingText) {
   const opening =
     openingText || dialogue.openingLine(companion, companion.perception || null) || "Oh, hey.";
 
-  busyPlayers.set(player.id, now + 12);
-
-  try {
-    companion.entity.lookAt(entityHead(player));
-  } catch {
-    // Cosmetic.
-  }
+  busyPlayers.set(player.id, now + 8);
+  facePlayer(companion, player);
 
   const form = new ActionFormData()
     .title(`${COLORS.name}${name}${COLORS.reset}`)
     .body(`§f"${opening}"§r\n\n§7${name} looks at you, waiting.§r`)
+    .button("Say something…")
     .button("What are you up to?")
     .button("How are you doing?")
     .button("Just saying hi.")

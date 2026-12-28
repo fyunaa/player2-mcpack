@@ -66,6 +66,23 @@ function emptyStats() {
     fightsWon: 0,
     flees: 0,
     wanders: 0,
+    caves: 0,
+    landmarks: 0,
+    views: 0,
+    campfires: 0,
+    sleeps: 0,
+    baseWanders: 0,
+    homecomings: 0,
+  };
+}
+
+function emptyLearned() {
+  return {
+    names: {},
+    likes: [],
+    dislikes: [],
+    notes: [],
+    plans: [],
   };
 }
 
@@ -77,7 +94,89 @@ export function createMemory() {
     hazards: [],
     events: [],
     stats: emptyStats(),
+    learned: emptyLearned(),
   };
+}
+
+function cleanFactList(raw, limit) {
+  const out = [];
+  if (!Array.isArray(raw)) return out;
+  for (const entry of raw) {
+    const text = typeof entry === "string" ? entry.trim().slice(0, 80) : "";
+    if (!text) continue;
+    if (out.some((item) => item.toLowerCase() === text.toLowerCase())) continue;
+    out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function normalizeLearned(raw) {
+  const learned = emptyLearned();
+  if (!raw || typeof raw !== "object") return learned;
+  if (raw.names && typeof raw.names === "object") {
+    let count = 0;
+    for (const key of Object.keys(raw.names)) {
+      if (count >= MEMORY_LIMITS.learnedNames) break;
+      const value = typeof raw.names[key] === "string" ? raw.names[key].trim().slice(0, 40) : "";
+      if (!key || !value) continue;
+      learned.names[String(key).slice(0, 64)] = value;
+      count++;
+    }
+  }
+  learned.likes = cleanFactList(raw.likes, MEMORY_LIMITS.learnedLikes);
+  learned.dislikes = cleanFactList(raw.dislikes, MEMORY_LIMITS.learnedDislikes);
+  learned.notes = cleanFactList(raw.notes, MEMORY_LIMITS.learnedNotes);
+  learned.plans = cleanFactList(raw.plans, MEMORY_LIMITS.learnedPlans);
+  return learned;
+}
+
+export function ensureLearned(memory) {
+  if (!memory) return emptyLearned();
+  if (!memory.learned || typeof memory.learned !== "object") {
+    memory.learned = emptyLearned();
+  }
+  if (!memory.learned.names || typeof memory.learned.names !== "object") {
+    memory.learned.names = {};
+  }
+  for (const key of ["likes", "dislikes", "notes", "plans"]) {
+    if (!Array.isArray(memory.learned[key])) memory.learned[key] = [];
+  }
+  return memory.learned;
+}
+
+/** Store something the player told the companion. Returns true when stored. */
+export function learnFact(memory, kind, value, options = {}) {
+  if (!memory) return false;
+  const learned = ensureLearned(memory);
+  const text = String(value || "").trim().slice(0, 80);
+  if (!text) return false;
+  if (kind === "name") {
+    const playerKey = String(options.playerKey || "").slice(0, 64);
+    if (!playerKey) return false;
+    const keys = Object.keys(learned.names);
+    if (!(playerKey in learned.names) && keys.length >= MEMORY_LIMITS.learnedNames) {
+      delete learned.names[keys[0]];
+    }
+    learned.names[playerKey] = text.slice(0, 40);
+    return true;
+  }
+  const listKey = kind === "like" ? "likes" : kind === "dislike" ? "dislikes" : kind === "note" ? "notes" : kind === "plan" ? "plans" : null;
+  if (!listKey) return false;
+  const limit =
+    listKey === "likes"
+      ? MEMORY_LIMITS.learnedLikes
+      : listKey === "dislikes"
+        ? MEMORY_LIMITS.learnedDislikes
+        : listKey === "notes"
+          ? MEMORY_LIMITS.learnedNotes
+          : MEMORY_LIMITS.learnedPlans;
+  const list = learned[listKey];
+  const existing = list.findIndex((item) => item.toLowerCase() === text.toLowerCase());
+  if (existing !== -1) list.splice(existing, 1);
+  list.unshift(text);
+  while (list.length > limit) list.pop();
+  return true;
 }
 
 function normalizeEvent(raw) {
@@ -153,6 +252,7 @@ export function normalizeMemory(raw) {
     }
     memory.stats = stats;
   }
+  memory.learned = normalizeLearned(raw.learned);
   return memory;
 }
 
@@ -171,6 +271,15 @@ export function trimMemory(memory) {
   if (memory.hazards.length > MEMORY_LIMITS.hazards) {
     memory.hazards.length = MEMORY_LIMITS.hazards;
   }
+  const learned = ensureLearned(memory);
+  if (learned.likes.length > MEMORY_LIMITS.learnedLikes) learned.likes.length = MEMORY_LIMITS.learnedLikes;
+  if (learned.dislikes.length > MEMORY_LIMITS.learnedDislikes) learned.dislikes.length = MEMORY_LIMITS.learnedDislikes;
+  if (learned.notes.length > MEMORY_LIMITS.learnedNotes) learned.notes.length = MEMORY_LIMITS.learnedNotes;
+  if (learned.plans.length > MEMORY_LIMITS.learnedPlans) learned.plans.length = MEMORY_LIMITS.learnedPlans;
+  const nameKeys = Object.keys(learned.names);
+  while (nameKeys.length > MEMORY_LIMITS.learnedNames) {
+    delete learned.names[nameKeys.shift()];
+  }
 }
 
 export function saveMemory(entity, memory) {
@@ -179,12 +288,21 @@ export function saveMemory(entity, memory) {
   // Keep old worlds safe: if a pack update adds fields, shed the least important
   // old entries before risking a too-large dynamic property.
   while (payload.length > MEMORY_LIMITS.serializedBytes) {
+    const learned = memory.learned || {};
     if (memory.events.length > 2) {
       memory.events.pop();
     } else if (memory.places.length > 1) {
       memory.places.pop();
     } else if (memory.hazards.length > 0) {
       memory.hazards.pop();
+    } else if (Array.isArray(learned.notes) && learned.notes.length > 0) {
+      learned.notes.pop();
+    } else if (Array.isArray(learned.plans) && learned.plans.length > 0) {
+      learned.plans.pop();
+    } else if (Array.isArray(learned.likes) && learned.likes.length > 0) {
+      learned.likes.pop();
+    } else if (Array.isArray(learned.dislikes) && learned.dislikes.length > 0) {
+      learned.dislikes.pop();
     } else {
       break;
     }

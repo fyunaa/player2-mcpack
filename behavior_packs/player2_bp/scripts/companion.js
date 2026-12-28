@@ -2,7 +2,7 @@
 // memory and state, its perception snapshot, its navigator, and the per-tick
 // orchestration of threat response, activities, needs, looking and persistence.
 
-import { system, world } from "@minecraft/server";
+import { ItemStack, system, world } from "@minecraft/server";
 import {
   ACTIVITY_COOLDOWNS,
   COLORS,
@@ -12,10 +12,11 @@ import {
 import { createProfile } from "./personality.js";
 import * as memoryStore from "./memory.js";
 import { perceive } from "./perception.js";
-import { Navigator } from "./movement.js";
+import { Navigator, findStandingSpotNear } from "./movement.js";
 import * as activities from "./activities.js";
 import * as combat from "./combat.js";
 import * as dialogue from "./dialogue.js";
+import * as exploration from "./exploration.js";
 import { chooseActivity } from "./brain.js";
 import {
   clamp,
@@ -81,6 +82,16 @@ export class Companion {
     this.disposed = false;
     this.lastSpoken = null;
 
+    this.lastBroadcastTick = -1000;
+    this.exploreMap = null;
+    this.bedCache = null;
+    this.lastWeather = null;
+    this.lastY = null;
+    this.lastFallAt = -1000;
+    this.lastLavaAt = -1000;
+    this.lastExplosionAt = -1000;
+    this.playerAnchor = null;
+
     this._initialise();
   }
 
@@ -126,6 +137,17 @@ export class Companion {
     // Make sure the animation property starts from a known value. If it is not
     // available on some version, the locomotion controller still walks on speed.
     this._setRushing(false, true);
+
+    if (this.isNewProfile) {
+      try {
+        const inventory = entity.getComponent("minecraft:inventory");
+        if (inventory && inventory.container) {
+          inventory.container.addItem(new ItemStack("minecraft:torch", 8));
+        }
+      } catch {
+        // A companion without a torch simply explores caves more cautiously.
+      }
+    }
 
     if (this.isNewProfile) {
       try {
@@ -207,10 +229,12 @@ export class Companion {
       if (step === 1 || step % 10 === 0) {
         // Every 20 game ticks (and immediately on adoption).
         this.perception = perceive(this);
+        this._onPerceptionUpdate(now);
       }
 
       if (step % 2 === 0) {
         // Every 4 game ticks: movement and decisions / activity logic.
+        this._checkFall(now);
         this.navStatus = this.navigator.tick(now);
         this._syncRushing();
 
@@ -505,6 +529,322 @@ export class Companion {
         entity: attacker,
         until: now + 100,
       };
+    } catch (error) {
+      this._noteError(error);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // World reactions and exploration bookkeeping
+  // -------------------------------------------------------------------------
+
+  _onPerceptionUpdate(now) {
+    const snap = this.perception;
+    if (!snap) return;
+    if (this.lastWeather === null) {
+      this.lastWeather = snap.weather;
+    } else if (snap.weather && snap.weather !== this.lastWeather) {
+      this._onWeatherChanged(snap, now);
+      this.lastWeather = snap.weather;
+    }
+    try {
+      exploration.updateExploreMap(this, snap, now);
+    } catch {
+      // The map simply refreshes on a later sweep.
+    }
+    this._trackPlayerAnchor(snap, now);
+    if (snap.isInLava) this._onLava(now);
+  }
+
+  _onWeatherChanged(snap, now) {
+    if (!snap) return;
+    const weather = snap.weather;
+    if (weather === "Thunder" || weather === "Rain") {
+      dialogue.sayBroadcast(this, dialogue.weatherLine(this, weather), { minGap: 20 });
+    } else if (weather === "Clear") {
+      dialogue.sayBroadcast(this, "Looks like the weather's clearing up.", { minGap: 20 });
+    }
+    try {
+      if (weather === "Thunder") {
+        memoryStore.recordEvent(this.memory, "weather", "got caught outside in a thunderstorm", {
+          weight: 0.6,
+        });
+        this.markDirty("memory");
+        const bravery = this.profile.traits.bravery ?? 5;
+        const home = this.memory.home;
+        if (bravery < 6 && home && home.dim === this.entity.dimension.id) {
+          this.nextDecisionTick = Math.min(this.nextDecisionTick, now + 10);
+        }
+      } else if (weather === "Rain") {
+        memoryStore.recordEvent(this.memory, "weather", "felt the rain come down", { weight: 0.3 });
+        this.markDirty("memory");
+      }
+    } catch {
+      // Memory bookkeeping is best-effort.
+    }
+  }
+
+  _trackPlayerAnchor(snap, now) {
+    const player = snap.nearestPlayer;
+    if (!player || snap.nearestDist > 20) {
+      this.playerAnchor = null;
+      return;
+    }
+    let pLoc;
+    try {
+      pLoc = player.location;
+    } catch {
+      this.playerAnchor = null;
+      return;
+    }
+    const anchor = this.playerAnchor;
+    if (
+      anchor &&
+      anchor.id === player.id &&
+      anchor.dim === snap.dimensionId &&
+      Math.hypot(pLoc.x - anchor.x, pLoc.z - anchor.z) <= 4
+    ) {
+      if (now - anchor.since >= 400 && now - anchor.markedAt > 600) {
+        anchor.markedAt = now;
+        const places = this.memory.places || [];
+        const known = places.some(
+          (place) =>
+            place.kind === "player_base" &&
+            place.dim === snap.dimensionId &&
+            Math.hypot(place.x - pLoc.x, place.z - pLoc.z) <= 6
+        );
+        if (!known) {
+          memoryStore.recordPlace(this.memory, snap.dimensionId, pLoc, "player_base", "your base");
+          this.markDirty("memory");
+        }
+      }
+      return;
+    }
+    this.playerAnchor = {
+      id: player.id,
+      dim: snap.dimensionId,
+      x: pLoc.x,
+      y: pLoc.y,
+      z: pLoc.z,
+      since: now,
+      markedAt: 0,
+    };
+  }
+
+  _checkFall(now) {
+    try {
+      const loc = this.entity.location;
+      const y = Number(loc.y);
+      if (!Number.isFinite(y)) return;
+      if (this.lastY !== null && this.lastY - y > 3.6 && now - this.lastFallAt > 80) {
+        const snap = this.perception;
+        if (!(snap && (snap.isInWater || snap.isInLava))) {
+          this.lastFallAt = now;
+          dialogue.sayBroadcast(this, dialogue.fallLine(this), { minGap: 10 });
+          memoryStore.recordEvent(this.memory, "fall", "took a tumble down a drop", { weight: 0.5 });
+          memoryStore.rememberHazard(this.memory, this.entity.dimension.id, loc, "a steep drop");
+          this.markDirty("memory");
+        }
+      }
+      this.lastY = y;
+    } catch {
+      // Position can be unavailable for a tick during a rescue teleport.
+    }
+  }
+
+  _onLava(now) {
+    if (now - this.lastLavaAt < 90) return;
+    this.lastLavaAt = now;
+    let loc;
+    let dim;
+    try {
+      loc = this.entity.location;
+      dim = this.entity.dimension;
+    } catch {
+      return;
+    }
+    memoryStore.rememberHazard(this.memory, dim.id, loc, "lava");
+    this.markDirty("memory");
+    dialogue.sayBroadcast(this, dialogue.lavaLine(this), { minGap: 0 });
+    if (this.threat) return;
+    try {
+      const spot = findStandingSpotNear(dim, loc, 5);
+      if (spot) {
+        if (this.activity) activities.abortActivity(this);
+        this.navigator.stop();
+        this.navStatus = "idle";
+        this.navigator.navigateTo(spot, {
+          arriveRadius: 1.2,
+          mode: "run",
+          dimId: dim.id,
+        });
+        this.nextDecisionTick = now + 90;
+        this.currentThought = "getting away from the lava";
+      }
+    } catch {
+      // The next perception tick will try again.
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Extended threat reactions (helping the player, big events)
+  // -------------------------------------------------------------------------
+
+  onPlayerHurt(event) {
+    try {
+      if (!this.entity || !this.entity.isValid) return;
+      const player = event && event.hurtEntity;
+      if (!player || player.typeId !== "minecraft:player") return;
+      const attacker = combat.attackerFromDamageSource(event.damageSource);
+      if (!attacker || !attacker.isValid) return;
+      if (attacker.typeId === "minecraft:player" || attacker.typeId === COMPANION_ID) return;
+      if (HOSTILE_DANGER[shortId(attacker.typeId)] === undefined) return;
+      if (this.threat) return;
+      const traits = this.profile.traits;
+      const brave = (traits.bravery ?? 5) >= 6;
+      const competitive = (traits.competitiveness ?? 5) >= 7;
+      if (!brave && !competitive) return;
+      let distance = 99;
+      try {
+        if (attacker.dimension.id !== this.entity.dimension.id) return;
+        distance = dist3(attacker.location, this.entity.location);
+      } catch {
+        return;
+      }
+      if (distance > 20) return;
+      const health = getHealthInfo(this.entity);
+      if (health.fraction < 0.45) return;
+      const snap = this.perception;
+      const mode = combat.chooseThreatResponse(
+        this,
+        attacker,
+        snap ? snap.threats : [],
+        snap
+      );
+      if (mode !== "defend") return;
+      if (this.activity) activities.abortActivity(this);
+      this.navigator.stop();
+      this.navStatus = "idle";
+      this.lookTarget = null;
+      this.lookUntil = 0;
+      combat.startThreatResponse(this, attacker, "defend", snap, system.currentTick, {
+        helpingPlayer: true,
+        playerName: player.name || "friend",
+      });
+      this.nextDecisionTick = system.currentTick + 30;
+      this.markDirty("state");
+    } catch (error) {
+      this._noteError(error);
+    }
+  }
+
+  onPlayerDied(deadPlayer) {
+    try {
+      if (!this.entity || !this.entity.isValid || !deadPlayer) return;
+      let loc;
+      let dimId;
+      try {
+        loc = deadPlayer.location;
+        dimId = deadPlayer.dimension.id;
+      } catch {
+        return;
+      }
+      if (dimId !== this.entity.dimension.id) return;
+      if (dist3(loc, this.entity.location) > 24) return;
+      const now = system.currentTick;
+      if (!this.threat) {
+        if (this.activity) activities.abortActivity(this);
+        this.navigator.stop();
+        this.navStatus = "idle";
+        this.lookTarget = {
+          kind: "block",
+          point: { x: loc.x, y: loc.y + 1, z: loc.z },
+          priority: 10,
+          reason: "sad",
+        };
+        this.lookUntil = now + 140;
+        this.nextLookApplyTick = now + 16;
+      }
+      try {
+        this.entity.lookAt({ x: loc.x, y: loc.y + 1, z: loc.z });
+      } catch {
+        // Looking is cosmetic.
+      }
+      dialogue.sayBroadcast(
+        this,
+        dialogue.playerDeathLine(this, deadPlayer.name || "friend"),
+        { minGap: 0 }
+      );
+      memoryStore.recordEvent(
+        this.memory,
+        "loss",
+        `saw ${deadPlayer.name || "a player"} fall nearby`,
+        { weight: 1.6 }
+      );
+      this.markDirty("memory");
+      this.nextDecisionTick = now + 90;
+    } catch (error) {
+      this._noteError(error);
+    }
+  }
+
+  onExplosion(location, dimensionId) {
+    try {
+      if (!this.entity || !this.entity.isValid || !location) return;
+      const now = system.currentTick;
+      if (now - this.lastExplosionAt < 50) return;
+      let loc;
+      let dim;
+      try {
+        dim = this.entity.dimension;
+        if (dimensionId && dim.id !== dimensionId) return;
+        loc = this.entity.location;
+      } catch {
+        return;
+      }
+      const distance = dist3(loc, location);
+      if (distance > 18) return;
+      this.lastExplosionAt = now;
+      memoryStore.rememberHazard(this.memory, dim.id, location, "an explosion");
+      memoryStore.recordEvent(this.memory, "blast", "was close to an explosion", {
+        weight: 1.2,
+      });
+      this.markDirty("memory");
+      dialogue.sayBroadcast(this, dialogue.explosionLine(this), { minGap: 0 });
+      if (this.threat) return;
+      if (this.activity) activities.abortActivity(this);
+      this.navigator.stop();
+      this.navStatus = "idle";
+      this.lookTarget = {
+        kind: "block",
+        point: { x: location.x, y: location.y + 0.5, z: location.z },
+        priority: 11,
+        reason: "startled",
+      };
+      this.lookUntil = now + 70;
+      this.nextLookApplyTick = now + 12;
+      this.state.needs.energy = clamp(this.state.needs.energy - 1.5, 0, 100);
+      if (distance < 7) {
+        const awayX = loc.x - location.x;
+        const awayZ = loc.z - location.z;
+        const length = Math.sqrt(awayX * awayX + awayZ * awayZ) || 1;
+        const wanted = {
+          x: loc.x + (awayX / length) * 4,
+          y: loc.y,
+          z: loc.z + (awayZ / length) * 4,
+        };
+        const spot = findStandingSpotNear(dim, wanted, 2);
+        if (spot) {
+          this.navigator.navigateTo(spot, {
+            arriveRadius: 1.2,
+            mode: "run",
+            dimId: dim.id,
+          });
+        }
+      }
+      this.nextDecisionTick = now + 70;
+      this.currentThought = "startled by an explosion";
+      this.markDirty("state");
     } catch (error) {
       this._noteError(error);
     }

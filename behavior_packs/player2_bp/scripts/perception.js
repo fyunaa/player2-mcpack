@@ -263,6 +263,16 @@ export function perceive(companion) {
   const label = timeLabelFor(timeOfDay);
   const isNight = label === "night";
 
+  let weather = "Clear";
+  try {
+    const raw = dimension.getWeather();
+    if (typeof raw === "string") weather = raw;
+    else if (raw === 1) weather = "Rain";
+    else if (raw === 2) weather = "Thunder";
+  } catch {
+    weather = "Clear";
+  }
+
   const health = getHealthInfo(entity);
 
   // --- Players -------------------------------------------------------------
@@ -375,6 +385,7 @@ export function perceive(companion) {
     day,
     timeLabel: label,
     isNight,
+    weather,
     health,
     nearestPlayer,
     nearestDist,

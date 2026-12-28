@@ -20,8 +20,9 @@ dialogue and persistent memories.
 3. Enter the world. The first time you join, a Player 2 companion is placed next
    to you, introduces itself in chat and starts living on its own. No spawn egg or
    command is required.
-4. To talk, look at it and tap **Interact** (right-click on PC) and pick a question
-   from the form.
+4. To talk, look at it and tap **Interact** (right-click on PC), then tap
+   **Say something…** to type anything you want to say. The quick buttons for
+   status, mood, hi and goodbye are still there.
 
 ## What is in this build
 
@@ -29,6 +30,24 @@ dialogue and persistent memories.
   gets a Player 2 placed nearby automatically (once per world), with a chat hint on
   how to talk to them. The creative spawn egg and `/summon player2:companion`
   still work whenever you want another.
+- **Real two-way chat**: a free-text chat box (type anything) backed by a local
+  conversation engine. It recognises questions, greetings, jokes, compliments,
+  insults, requests and topics about itself, you, the world, mobs, memories,
+  time and weather; answers in character from its traits, mood, activity and
+  surroundings; asks follow-ups; and remembers things you tell it (your name,
+  likes, dislikes, notes and plans). Behavior pack scripts have no internet
+  access, so everything runs locally in the pack — it is a rich conversation
+  engine, not a hosted AI model.
+- **Richer pastimes**: cave excursions with torch placement, landmark and
+  structure visits, scenic viewpoints, watching sunrises and sunsets, sitting by
+  campfires, wandering around the player's base once it has learned where you
+  spend time, heading home, and sleeping in a bed at night.
+- **A companion that reacts**: brave or competitive companions jump in when a
+  mob attacks you, call out when overwhelmed, and react visibly to explosions,
+  weather changes, nearby player deaths, falls and lava.
+- **Quieter group chat**: activity announcements are rate-limited, only spoken
+  to nearby players, and de-duplicated across companions so a group of
+  companions no longer floods chat with the same sentences.
 - **Custom entity**: `player2:companion`, a humanoid with a custom model and
   textures, a generated spawn egg, an always-visible name tag, and custom
   **idle**, **walk**, **run** and **greet** animations.
@@ -65,10 +84,9 @@ dialogue and persistent memories.
   personality, movement, decision making, activities, combat, dialogue,
   interaction and orchestration.
 
-Not in this milestone (planned later on the roadmap): cave excursions, landmark
-trips, watching sunsets, campfires, sleeping in beds, crafting tools, blueprints,
-farming, fishing, mining progression, gifts, shared games, relationship levels,
-a full memory graph with preferences/goals, and the companion journal UI.
+Still on the roadmap: crafting tools and blueprints, farming and fishing,
+progression mining, gifts and relationship levels, shared games, a deeper
+memory graph with evolving goals, and the companion journal UI.
 
 ## Requirements
 
@@ -154,19 +172,21 @@ through interaction, but it chooses its own activities.
 
 | Module | Responsibility |
 | --- | --- |
-| `scripts/main.js` | Entry point. Adopts loaded companions, places the first companion beside the first player to join, subscribes to lifecycle/damage/interaction events, reconciles missed loads, and ticks every companion from one interval. |
-| `scripts/companion.js` | One instance per NPC: profile/memory/state loading, cadence scheduling, needs drift, look behaviour, threat/activity orchestration, persistence. |
+| `scripts/main.js` | Entry point. Adopts loaded companions, places the first companion beside the first player to join, subscribes to lifecycle/damage/interaction/explosion events, reconciles missed loads, and ticks every companion from one interval. |
+| `scripts/companion.js` | One instance per NPC: profile/memory/state loading, cadence scheduling, needs drift, look behaviour, threat/activity orchestration, world-event reactions and persistence. |
 | `scripts/config.js` | Tuning, trait names, names, block tables, mob danger table, cooldowns, limits. |
 | `scripts/util.js` | Math, vector, block, entity, inventory and safe-call helpers. |
 | `scripts/personality.js` | Trait rolling/sanitising, name rolling and dialogue flavour classification. |
-| `scripts/memory.js` | Dynamic-property persistence, memory schema, home, places, hazards, events, stats, state and needs. |
-| `scripts/perception.js` | Builds a snapshot of players, threats, look targets, local resources, points of interest, time, health and hazards. |
-| `scripts/movement.js` | Physical steering: column probes, walkable direction choice, jumps, swimming, ladder climbing, stuck recovery, retreat/approach/wander spot search. |
-| `scripts/brain.js` | Scores available activities from traits, needs, environment and memory; selects the winner with a small commitment/repetition penalty. |
-| `scripts/activities.js` | The six activity state machines and their target selection. Results are handed back to `Companion.finishActivity()`. |
-| `scripts/combat.js` | Threat evaluation, defend/flee state machine, melee attacks, retreat planning and threat memory. |
-| `scripts/dialogue.js` | Trait/context-aware line pools, no-repeat selection, activity/mood/memory answers and one-off reactions. |
-| `scripts/interaction.js` | Interaction event handling and the `ActionFormData` conversation UI. |
+| `scripts/memory.js` | Dynamic-property persistence, memory schema, learned facts, home, places, hazards, events, stats, state and needs. |
+| `scripts/perception.js` | Builds a snapshot of players, threats, look targets, local resources, points of interest, weather, time, health and hazards. |
+| `scripts/exploration.js` | Cached exploration map: landmarks, viewpoints, campfires, cave mouths, the player's base and beds, with straight-line reachability checks and torch helpers. |
+| `scripts/movement.js` | Physical steering: column probes, walkable direction choice, jumps, swimming, ladder climbing, door opening, stuck recovery, retreat/approach/wander spot search. |
+| `scripts/brain.js` | Scores available activities from traits, needs, environment, exploration map and memory; selects the winner with a small commitment/repetition penalty. |
+| `scripts/activities.js` | The thirteen activity state machines and their target selection. Results are handed back to `Companion.finishActivity()`. |
+| `scripts/combat.js` | Threat evaluation, defend/flee state machine, helping the player, melee attacks, retreat planning and threat memory. |
+| `scripts/dialogue.js` | Trait/context-aware line pools, no-repeat selection, rate-limited and de-duplicated broadcasts, activity/mood/memory answers, reaction lines and one-off lines. |
+| `scripts/conversation.js` | Free-text conversation engine: text normalisation, intents, topics, opinions, follow-ups, small actions and learning durable facts from what the player says. |
+| `scripts/interaction.js` | Interaction event handling, the quick-question menu, the free-text chat box and the `ActionFormData` / `ModalFormData` conversation UI. |
 
 ### Decision loop
 
@@ -222,33 +242,88 @@ break because of absolute tick parity.
 - **Greet**: if it has not greeted recently and the player is nearby, it walks
   over, plays the custom wave animation and says a greeting. If the last few
   steps are blocked it can wave from a short distance.
+- **Cave excursion**: notices a covered cave mouth or overhang nearby, walks
+  there, looks around, and sets down a torch from its pack when it carries one
+  (new companions start with a few torches). Wary companions skip caves near
+  remembered hazards.
+- **Landmark visit**: scans nearby terrain for built structures, villages,
+  ruins, desert structures, ocean ruins and camps; walks to the nearest
+  reachable one, admires it and records the place.
+- **Scenic viewpoint**: finds a high, open-sky spot with natural beauty nearby.
+  In the sunset and sunrise windows the brain strongly prefers this activity, so
+  companions climb up to watch the sky; otherwise they take in the view.
+- **Campfire**: spots a campfire within seven blocks, walks over, sits beside it
+  for a while (longer at night) and warms up.
+- **Wander around the base**: once a player has stayed in the same spot for
+  about 20 seconds, that place is remembered as "your base"; companions nearby
+  sometimes wander around it and comment.
+- **Head home**: at dusk, at night, or when a thunderstorm rolls in, a companion
+  away from home walks back and settles in.
+- **Sleep at night**: when it is night, the companion is near home, tired enough
+  and a bed exists within five blocks of home, it walks to the bed and sleeps
+  until morning or until it wakes up rested (the game does not let custom
+  entities lie in beds, so it stands beside the bed and simulates sleeping).
+- **Helping and reacting**: a brave or competitive companion that sees a hostile
+  mob hit a nearby player runs in to defend them and calls out; a companion that
+  gets overwhelmed shouts and falls back. It flinches away from explosions,
+  remembers them as hazards, remarks on rain and thunderstorms (heading home
+  during thunder if timid), stops to mourn a nearby player's death, and reacts
+  to falls and lava.
 
 ### Memory model
 
 Stored on the entity under three namespaced dynamic properties:
 
 - `player2:profile` — `{ schema, name, traits, createdAt }`
-- `player2:memory` — `{ home, places[], hazards[], events[], stats }`
+- `player2:memory` — `{ home, places[], hazards[], events[], stats, learned }`
 - `player2:state` — `{ needs, lastGreetAt, lastHangAt, lastActivity, recentLines, timestamps }`
+
+`learned` holds the durable facts a companion picks up from free-text chat:
+`names` (per player), `likes`, `dislikes`, `notes` and `plans`. They are capped
+and trimmed with the rest of memory, and are used when greeting you, answering
+"what do you know about me", and recalling what you told them.
 
 Memory has a direct effect on behaviour now:
 
-- Home is the destination for resting and a bias when fleeing.
-- Hazard memories from chases make wary companions skip nearby POIs, resources and
-  wander points.
+- Home is the destination for resting, heading home and sleeping, and a bias
+  when fleeing.
+- Hazard memories from chases, lava, falls and explosions make wary companions
+  skip nearby places and change their reactions.
+- Places remember landmarks, caves, viewpoints, campfires and your base, and
+  feed the exploration map.
 - The most recent memory event is used for callbacks in dialogue and openings.
-- Activity stats, social timestamps and stored needs feed the utility scores.
-- Hazard, place and event lists are capped and trimmed; writes are guarded against
-  oversized payloads, so existing worlds stay safe across pack updates.
+- Activity stats, social timestamps, learned facts and stored needs feed the
+  utility scores and conversation answers.
+- Hazard, place, event and learned lists are capped and trimmed; writes are
+  guarded against oversized payloads, so existing worlds stay safe across pack
+  updates.
 
 ### Interaction dialogue
 
-Interacting opens a four-choice form showing an opening line based on context.
-The four choices produce a status answer, a mood answer, a small-talk or memory
-callback, and a goodbye. Answers are selected from several pools using the
-dominant trait flavour, current activity, health, needs, time of day and memory,
-and the last six lines are remembered to avoid immediate repeats. Every line is
-sent to chat as `<Name> message`, like another player talking.
+Interacting opens a compact menu with an opening line based on context and five
+buttons: **Say something…**, **What are you up to?**, **How are you doing?**,
+**Just saying hi.** and **See you around.**
+
+- **Say something…** opens a free-text box where you can type anything. The
+  local conversation engine (`scripts/conversation.js`) normalises the text,
+  recognises greetings, goodbyes, thanks, compliments, insults, feelings,
+  jokes, requests (wave, look at me, come here, go home, stay, stop, help) and
+  questions about itself, you, its home, time, weather, mobs, memories and any
+  other topic you name. Unknown topics get an in-character opinion based on its
+  personality and a follow-up question, and answers are assembled to avoid
+  repeating the previous line. After answering, the menu reopens so the
+  conversation can continue.
+- It stores durable things you say — your name ("call me Alex", "my name is
+  …"), likes, dislikes, notes ("remember that …") and plans ("let's …") — in
+  its persistent memory and brings them up later.
+- The quick buttons give a status answer, a mood answer, a small-talk or memory
+  callback, and a goodbye. Answers use the dominant trait flavour, current
+  activity, health, needs, time of day and memory, and the last six lines are
+  remembered to avoid immediate repeats. Every line is sent to chat as
+  `<Name> message`, like another player talking.
+- Background announcements are rate-limited per companion and globally, only go
+  to players within earshot, and avoid recently spoken lines across all
+  companions, so a group of companions stays quiet and varied in chat.
 
 ## Technical feasibility and Script API limitations
 
@@ -282,9 +357,14 @@ These are the real constraints this implementation works within:
   milestones rather than faked here. Dropped items are currently only produced,
   not vacuumed up by Player 2.
 - **Sleeping in beds and sitting poses are not exposed as simple Script API
-  calls for custom entities.** The first milestone uses a resting state at home;
-  bed use is planned for a later activity milestone where the limitations can be
-  handled explicitly.
+  calls for custom entities.** Sleeping is simulated: the companion walks to a
+  bed at home, stands beside it while the night passes and wakes rested; the
+  campfire activity stands (sits in spirit) beside the fire.
+- **No internet access in behavior pack scripts.** Free-text chat is answered by
+  a local engine in the pack, not an online AI model. Questions outside the
+  engine's topics are answered in character with opinions and follow-ups.
+- **Torches for caves come from the companion's pack.** New companions start
+  with eight torches and place one when they explore a cave mouth.
 - **Chunks unload.** Every block read is guarded; missing/unloaded blocks are
   treated as blocked. Controllers are retired on removal/unload and rebuilt from
   the entity's dynamic properties when the entity loads again. The manager also
@@ -333,15 +413,24 @@ a client can show:
 3. Spawn another or join a new world: names and traits vary, and each companion
    has its own profile.
 4. Stand nearby and wait: it greets you with the wave animation, or wanders and
-   looks at nearby animals/sights. Interact repeatedly and confirm dialogue
-   answers change by activity, mood and traits and do not immediately repeat.
+   looks at nearby animals/sights. Interact, tap **Say something…**, and type
+   things like `hi`, `how are you`, `what do you think of pineapples?`,
+   `remember that I like torches`, `my name is Alex` and `tell me a joke`;
+   confirm it answers in character, remembers your name and likes later, and
+   does not repeat itself. The quick buttons should still answer status, mood,
+   hello and goodbye.
 5. Watch it explore a flower patch, gather an exposed log/ore, return home to
-   rest, or hang around near you when its social need rises.
+   rest or sleep at night, sit by a campfire, climb to a viewpoint at sunset or
+   sunrise, check out a cave mouth with a torch, visit a nearby structure, or
+   hang around near you when its social need rises.
 6. Spawn a zombie/skeleton near it: it fights or flees based on its traits; a
-   creeper usually makes it run unless it is very brave.
+   creeper usually makes it run unless it is very brave. Let a zombie hit you
+   while a brave or competitive companion is nearby: it should call out and help.
+   Set off a creeper explosion near companions, wait for rain or a thunderstorm,
+   and check that they react in chat and with their movement.
 7. Walk far enough that its chunk unloads, then return. Its name, memories and
    home remain; it goes back to making decisions. Save and reload the world and
-   check the same.
+   check the same, including the things you told it in chat.
 8. Check the Content Log for runtime warnings; the add-on logs at most a few
    capped diagnostics per companion if something goes wrong.
 

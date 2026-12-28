@@ -24,6 +24,7 @@ import {
 import { nearestHazard } from "./memory.js";
 import { traitOf } from "./personality.js";
 import * as dialogue from "./dialogue.js";
+import * as exploration from "./exploration.js";
 
 function facePoint(entity, point) {
   if (!point) return;
@@ -814,6 +815,546 @@ function tickGreet(comp, a, snap, now) {
 }
 
 // ---------------------------------------------------------------------------
+// Cave excursions
+// ---------------------------------------------------------------------------
+
+function startCave(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "cave", "failed", { cooldownTicks: 100 });
+    return;
+  }
+  const map = exploration.getExploreMap(comp, snap);
+  const entry = map && map.caves && map.caves[0];
+  if (!entry) {
+    finish(comp, "cave", "failed", {
+      thought: "no cave worth the trip nearby",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  const wary = traitOf(comp.profile, "bravery") < 5;
+  if (wary && hazardNear(comp, snap.dimensionId, entry.spot, 5)) {
+    finish(comp, "cave", "failed", {
+      thought: "that cave looks like trouble",
+      cooldownTicks: 130,
+    });
+    return;
+  }
+  a.data = { ...entry, torchUsed: false };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(entry.spot, {
+    arriveRadius: 1.0,
+    mode: "walk",
+    dimId: snap.dimensionId,
+  });
+  comp.currentThought = "going to peek into a cave";
+  if (snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.35)) {
+    dialogue.sayBroadcast(comp, dialogue.caveEnterLine(comp));
+  }
+}
+
+function tickCave(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "exploring";
+      a.lookUntil = now + randomInt(80, 130);
+      facePoint(comp.entity, a.data.lookAt);
+      // Light placement: set down a torch at the cave mouth when carrying one.
+      try {
+        if (exploration.countTorches(comp) > 0) {
+          let spot = a.data.torchSpot;
+          if (!spot || !exploration.placeTorch(comp, spot)) {
+            const loc = comp.entity.location;
+            spot = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
+            exploration.placeTorch(comp, spot);
+          } else {
+            a.data.torchUsed = true;
+            a.data.lookAt = { x: spot.x + 0.5, y: spot.y + 0.4, z: spot.z + 0.5 };
+          }
+        }
+      } catch {
+        // A stubborn block never cancels the trip.
+      }
+      return;
+    }
+    if (comp.navStatus === "failed") {
+      finish(comp, "cave", "failed", {
+        thought: "couldn't find a way into that cave",
+        cooldownTicks: 150,
+      });
+    }
+    return;
+  }
+
+  if (now < a.lookUntil) return;
+  if (snap && snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.4)) {
+    dialogue.sayBroadcast(comp, dialogue.caveLine(comp));
+  }
+  const traits = comp.profile.traits;
+  finish(comp, "cave", "complete", {
+    needs: {
+      curiosity: -(28 + (traits.curiosity ?? 5) * 1.6),
+      energy: -5,
+    },
+    memory: { type: "cave", text: "explored a dark cave mouth", weight: 1.4 },
+    place: {
+      kind: "cave",
+      label: a.data.label || "a cave mouth",
+      dimId: comp.entity.dimension.id,
+      loc: comp.entity.location,
+    },
+    stat: "caves",
+    thought: a.data.torchUsed
+      ? "glad I brought a torch down here"
+      : "glad I took a look in there",
+    cooldownTicks: clamp(430 - (traits.curiosity ?? 5) * 18, 200, 430),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Landmarks and structures
+// ---------------------------------------------------------------------------
+
+function startLandmark(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "landmark", "failed", { cooldownTicks: 100 });
+    return;
+  }
+  const map = exploration.getExploreMap(comp, snap);
+  const target = map && map.landmarks && map.landmarks[0];
+  if (!target) {
+    finish(comp, "landmark", "failed", {
+      thought: "nothing built out here worth seeing",
+      cooldownTicks: 160,
+    });
+    return;
+  }
+  if (traitOf(comp.profile, "bravery") < 5 && hazardNear(comp, snap.dimensionId, target.spot, 6)) {
+    finish(comp, "landmark", "failed", {
+      thought: "not going near that place",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  a.data = { ...target };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(target.spot, {
+    arriveRadius: 1.1,
+    mode: "walk",
+    dimId: snap.dimensionId,
+  });
+  comp.currentThought = `going to see ${target.label}`;
+}
+
+function tickLandmark(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "admiring";
+      a.lookUntil = now + randomInt(90, 140);
+      facePoint(comp.entity, a.data.lookAt);
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "landmark", "failed", {
+        thought: "couldn't get over to that place",
+        cooldownTicks: 150,
+      });
+    }
+    return;
+  }
+  facePoint(comp.entity, a.data.lookAt);
+  if (now < a.lookUntil) return;
+  if (snap && snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.5)) {
+    dialogue.sayBroadcast(comp, dialogue.landmarkLine(comp, a.data.label));
+  }
+  const traits = comp.profile.traits;
+  finish(comp, "landmark", "complete", {
+    needs: {
+      curiosity: -(26 + (traits.curiosity ?? 5) * 1.5),
+      energy: -4,
+    },
+    memory: { type: "landmark", text: `went to see ${a.data.label}`, weight: 1.3 },
+    place: {
+      kind: "landmark",
+      label: a.data.label,
+      dimId: snap ? snap.dimensionId : comp.entity.dimension.id,
+      loc: comp.entity.location,
+    },
+    stat: "landmarks",
+    thought: `glad I saw ${a.data.label}`,
+    cooldownTicks: clamp(380 - (traits.curiosity ?? 5) * 12, 200, 380),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Scenic viewpoints, sunrise and sunset
+// ---------------------------------------------------------------------------
+
+function skyEventFor(snap) {
+  const time = snap ? snap.timeOfDay : 6000;
+  if (time >= 10800 && time < 13400) return "sunset";
+  if (time >= 22600 || time < 1100) return "sunrise";
+  return "view";
+}
+
+function startViewpoint(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "viewpoint", "failed", { cooldownTicks: 100 });
+    return;
+  }
+  const map = exploration.getExploreMap(comp, snap);
+  const target = map && map.viewpoints && map.viewpoints[0];
+  if (!target) {
+    finish(comp, "viewpoint", "failed", {
+      thought: "no decent view around here",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  const kind = skyEventFor(snap);
+  a.data = { ...target, kind };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(target.spot, {
+    arriveRadius: 1.2,
+    mode: "walk",
+    dimId: snap.dimensionId,
+  });
+  comp.currentThought =
+    kind === "sunset"
+      ? "going to watch the sunset"
+      : kind === "sunrise"
+        ? "going to catch the sunrise"
+        : "going to take in the view";
+}
+
+function tickViewpoint(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "watching";
+      a.lookUntil =
+        now + (a.data.kind === "view" ? randomInt(90, 140) : randomInt(140, 200));
+      a.lookAt = a.data.lookAt;
+      facePoint(comp.entity, a.lookAt);
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "viewpoint", "failed", {
+        thought: "couldn't reach that viewpoint",
+        cooldownTicks: 140,
+      });
+    }
+    return;
+  }
+  facePoint(comp.entity, a.lookAt);
+  if (now < a.lookUntil) return;
+  if (snap && snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.55)) {
+    dialogue.sayBroadcast(comp, dialogue.viewpointLine(comp, a.data.kind));
+  }
+  const traits = comp.profile.traits;
+  const text =
+    a.data.kind === "sunset"
+      ? "watched the sunset from a high spot"
+      : a.data.kind === "sunrise"
+        ? "watched the sunrise in the quiet"
+        : "took in a wide view from a high spot";
+  finish(comp, "viewpoint", "complete", {
+    needs: {
+      curiosity: -(18 + (traits.creativity ?? 5) * 1.2),
+      energy: -2,
+    },
+    memory: { type: "viewpoint", text, weight: 1.2 },
+    place: {
+      kind: "viewpoint",
+      label: "a scenic overlook",
+      dimId: snap ? snap.dimensionId : comp.entity.dimension.id,
+      loc: comp.entity.location,
+    },
+    stat: "views",
+    thought: "that was worth the walk",
+    cooldownTicks: clamp(340 - (traits.curiosity ?? 5) * 10, 180, 340),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Sitting by a campfire
+// ---------------------------------------------------------------------------
+
+function startCampfire(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "campfire", "failed", { cooldownTicks: 100 });
+    return;
+  }
+  const map = exploration.getExploreMap(comp, snap);
+  const target = map && map.campfires && map.campfires[0];
+  if (!target) {
+    finish(comp, "campfire", "failed", {
+      thought: "no campfire around to sit by",
+      cooldownTicks: 150,
+    });
+    return;
+  }
+  a.data = { ...target, sitUntil: 0 };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(target.spot, {
+    arriveRadius: 2.2,
+    mode: "walk",
+    dimId: snap.dimensionId,
+  });
+  comp.currentThought = "going to sit by the campfire";
+}
+
+function tickCampfire(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "sitting";
+      a.data.sitUntil = now + randomInt(130, 220) + (snap && snap.isNight ? 90 : 0);
+      facePoint(comp.entity, a.data.lookAt);
+      dialogue.sayBroadcast(comp, dialogue.campfireLine(comp));
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "campfire", "failed", {
+        thought: "couldn't get to that fire",
+        cooldownTicks: 150,
+      });
+    }
+    return;
+  }
+  facePoint(comp.entity, a.data.lookAt);
+  if (now < a.data.sitUntil) return;
+  const traits = comp.profile.traits;
+  finish(comp, "campfire", "complete", {
+    needs: {
+      energy: 6,
+      social: -6,
+      curiosity: -(6 + (traits.laziness ?? 5)),
+    },
+    memory: { type: "campfire", text: "sat by a warm campfire for a while", weight: 1.0 },
+    place: {
+      kind: "campfire",
+      label: "a campfire",
+      dimId: snap ? snap.dimensionId : comp.entity.dimension.id,
+      loc: comp.entity.location,
+    },
+    stat: "campfires",
+    thought: "warm and cozy",
+    cooldownTicks: clamp(380 - (traits.laziness ?? 5) * 14, 200, 380),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Wandering around the player's base
+// ---------------------------------------------------------------------------
+
+function startWanderBase(comp, a, snap) {
+  if (!snap) {
+    finish(comp, "wander_base", "failed", { cooldownTicks: 80 });
+    return;
+  }
+  const map = exploration.getExploreMap(comp, snap);
+  const base = map && map.playerBase;
+  if (!base) {
+    finish(comp, "wander_base", "failed", {
+      thought: "not sure where their place is yet",
+      cooldownTicks: 120,
+    });
+    return;
+  }
+  const dim = comp.entity.dimension;
+  const spot =
+    findRandomStandingSpot(
+      dim,
+      { x: base.center.x, y: base.center.y, z: base.center.z },
+      1.2,
+      4.5,
+      {
+        tries: 12,
+        avoid: (position) => hazardNear(comp, dim.id, position, 4),
+      }
+    ) || base.spot;
+  a.data = { base, spot };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(spot, {
+    arriveRadius: 1.2,
+    mode: "walk",
+    dimId: snap.dimensionId,
+  });
+  comp.currentThought = "wandering around the base";
+  if (snap.nearestPlayer && snap.nearestDist <= 16 && chance(0.35)) {
+    dialogue.sayBroadcast(comp, dialogue.baseWanderLine(comp));
+  }
+}
+
+function tickWanderBase(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "looking";
+      a.lookUntil = now + randomInt(40, 70);
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "wander_base", "failed", {
+        thought: "changed my mind about that stroll",
+        cooldownTicks: 90,
+      });
+    }
+    return;
+  }
+  if (now < a.lookUntil) return;
+  const traits = comp.profile.traits;
+  finish(comp, "wander_base", "complete", {
+    needs: {
+      social: -(6 + (traits.sociability ?? 5)),
+      curiosity: -(8 + (traits.playfulness ?? 5) * 0.6),
+      energy: -2,
+    },
+    memory: { type: "base", text: "wandered around the player's base", weight: 0.7 },
+    stat: "baseWanders",
+    thought: "nice place they've got here",
+    cooldownTicks: 240,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Returning home
+// ---------------------------------------------------------------------------
+
+function startGoHome(comp, a, snap) {
+  const home = comp.memory ? comp.memory.home : null;
+  let dim;
+  try {
+    dim = comp.entity.dimension;
+  } catch {
+    finish(comp, "go_home", "failed", { cooldownTicks: 120 });
+    return;
+  }
+  if (!home || home.dim !== dim.id) {
+    finish(comp, "go_home", "failed", {
+      thought: "nothing pulling me home right now",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  const distance = horizDist(home, comp.entity.location);
+  if (distance <= 3) {
+    finish(comp, "go_home", "failed", {
+      thought: "I'm already home, more or less",
+      cooldownTicks: 140,
+    });
+    return;
+  }
+  a.data = { home };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(
+    { x: home.x, y: home.y, z: home.z, dimId: home.dim },
+    { arriveRadius: 1.4, mode: distance > 14 ? "run" : "walk" }
+  );
+  comp.currentThought = "heading home";
+  if (snap && snap.nearestPlayer && snap.nearestDist <= 14 && chance(0.25)) {
+    dialogue.sayBroadcast(comp, dialogue.goHomeLine(comp));
+  }
+}
+
+function tickGoHome(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "settling";
+      a.settleUntil = now + randomInt(40, 70);
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "go_home", "failed", {
+        thought: "I'll find my way home later",
+        cooldownTicks: 150,
+      });
+    }
+    return;
+  }
+  if (now < a.settleUntil) return;
+  finish(comp, "go_home", "complete", {
+    needs: { energy: 2, curiosity: -4 },
+    memory: { type: "home", text: "headed home and settled in for a bit", weight: 0.6 },
+    stat: "homecomings",
+    thought: "good to be back",
+    cooldownTicks: 380,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Sleeping at night in a known bed
+// ---------------------------------------------------------------------------
+
+function startSleep(comp, a, snap) {
+  const now = system.currentTick;
+  if (!snap || !snap.isNight) {
+    finish(comp, "sleep", "failed", {
+      thought: "not sleepy while the sun's up",
+      cooldownTicks: 160,
+    });
+    return;
+  }
+  const bed = exploration.getBedNearHome(comp, now);
+  if (!bed) {
+    if (snap.nearestPlayer && snap.nearestDist <= 12 && chance(0.3)) {
+      dialogue.sayBroadcast(comp, dialogue.sleepNoBedLine(comp));
+    }
+    finish(comp, "sleep", "failed", {
+      thought: "no bed of mine around here yet",
+      cooldownTicks: 220,
+    });
+    return;
+  }
+  a.data = { bed };
+  a.phase = "traveling";
+  comp.navigator.navigateTo(bed.spot, {
+    arriveRadius: 1.6,
+    mode: "walk",
+    dimId: comp.entity.dimension.id,
+  });
+  comp.currentThought = "going to bed";
+  if (snap.nearestPlayer && snap.nearestDist <= 12 && chance(0.35)) {
+    dialogue.sayBroadcast(comp, dialogue.sleepLine(comp));
+  }
+}
+
+function tickSleep(comp, a, snap, now) {
+  if (a.phase === "traveling") {
+    if (comp.navStatus === "arrived") {
+      comp.navigator.stop();
+      comp.navStatus = "idle";
+      a.phase = "sleeping";
+      a.sleepUntil = now + 420;
+      facePoint(comp.entity, {
+        x: a.data.bed.block.x + 0.5,
+        y: a.data.bed.block.y + 0.5,
+        z: a.data.bed.block.z + 0.5,
+      });
+    } else if (comp.navStatus === "failed") {
+      finish(comp, "sleep", "failed", {
+        thought: "couldn't get to my bed",
+        cooldownTicks: 180,
+      });
+    }
+    return;
+  }
+
+  const morning = Boolean(snap && snap.timeLabel !== "night" && now - a.startedAt > 120);
+  if (!morning && now < a.sleepUntil) return;
+  if (snap && snap.nearestPlayer && snap.nearestDist <= 12 && chance(0.45)) {
+    dialogue.sayBroadcast(comp, dialogue.wakeLine(comp));
+  }
+  finish(comp, "sleep", "complete", {
+    needs: { energy: 42, curiosity: 4 },
+    memory: { type: "sleep", text: "slept properly in a bed at home", weight: 1.0 },
+    stat: "sleeps",
+    thought: "rested and ready",
+    cooldownTicks: 620,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -824,6 +1365,13 @@ const TICKERS = Object.freeze({
   rest: tickRest,
   hang_around_player: tickHangAround,
   greet: tickGreet,
+  cave: tickCave,
+  landmark: tickLandmark,
+  viewpoint: tickViewpoint,
+  campfire: tickCampfire,
+  wander_base: tickWanderBase,
+  go_home: tickGoHome,
+  sleep: tickSleep,
 });
 
 export function startActivity(comp, candidate) {
@@ -866,6 +1414,27 @@ export function startActivity(comp, candidate) {
         break;
       case "greet":
         startGreet(comp, activity, comp.perception);
+        break;
+      case "cave":
+        startCave(comp, activity, comp.perception);
+        break;
+      case "landmark":
+        startLandmark(comp, activity, comp.perception);
+        break;
+      case "viewpoint":
+        startViewpoint(comp, activity, comp.perception);
+        break;
+      case "campfire":
+        startCampfire(comp, activity, comp.perception);
+        break;
+      case "wander_base":
+        startWanderBase(comp, activity, comp.perception);
+        break;
+      case "go_home":
+        startGoHome(comp, activity, comp.perception);
+        break;
+      case "sleep":
+        startSleep(comp, activity, comp.perception);
         break;
       default:
         finish(comp, id, "failed", { cooldownTicks: 40 });

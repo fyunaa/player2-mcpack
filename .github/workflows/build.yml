@@ -44,8 +44,8 @@ jobs:
       - name: Publish release with add-on files
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Player 2 v1.0.1
+          tag_name: v1.0.2
+          name: Player 2 v1.0.2
           fail_on_unmatched_files: true
           body: |
             Download `Player2.mcaddon`, open it with Minecraft, switch on Player 2 on your world, and play. Player 2 arrives next to you automatically the first time you enter the world.
@@ -53,11 +53,17 @@ jobs:
             ## Setup
             1. Tap `Player2.mcaddon` above and open it with Minecraft (on iOS/iPadOS open it from the Files app or tap it in Safari; on Android open it from Downloads; on Windows double-click it). Both packs install together.
             2. Create a world (or edit your world) and switch on **Player 2** under Behavior Packs. The resource pack is switched on with it. No experiments are needed.
-            3. Enter the world. Player 2 is placed beside you, says hello in chat and starts living on their own. Look at them and tap **Interact** (right-click on PC) to talk.
+            3. Enter the world. Player 2 is placed beside you and starts living on their own.
 
-            Updating from 1.0.0: open this new file. If an existing world does not pick up the update, re-select Player 2 in that world's Behavior Packs or create a new world.
+            ## New in 1.0.2
+            - **Talk in your own words:** interact with a companion, tap **Say something…** and type anything. It answers in character, asks follow-ups, and remembers things you tell it (your name, likes, dislikes, notes, plans). Quick buttons for status, mood, hi and goodbye are still one tap away.
+            - **New pastimes:** cave excursions with torches, visiting landmarks and structures, scenic viewpoints, watching sunrises and sunsets, sitting by campfires, wandering around your base when it notices where you live, heading home, and sleeping in a bed at night.
+            - **Smarter threat handling:** brave or competitive companions jump in when a mob attacks you, call out when overwhelmed, and react to explosions, storms, nearby player deaths, falls and lava.
+            - Companions no longer flood chat: announcements are quieter, rate-limited and varied across companions.
 
-            Want more than one? The **Player 2 Spawn Egg** is in the Creative inventory, and `/summon player2:companion` also works. `Player2-BP.mcpack` and `Player2-RP.mcpack` are the two packs separately for manual installs.
+            Updating from an older version: open this new file. If an existing world does not pick up the update, re-select Player 2 in that world's Behavior Packs or create a new world.
+
+            The **Player 2 Spawn Egg** is in the Creative inventory, and `/summon player2:companion` also works. `Player2-BP.mcpack` and `Player2-RP.mcpack` are the two packs separately for manual installs.
 
             Requires Minecraft Bedrock Edition 1.21.90 or newer.
           files: |

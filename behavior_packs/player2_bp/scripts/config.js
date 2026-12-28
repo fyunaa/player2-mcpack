@@ -404,6 +404,72 @@ export const PASSABLE_SUFFIXES = Object.freeze([
   "_tulip",
 ]);
 
+// Blocks that hint at a built structure, ruin, camp or village. Used by the
+// exploration map to notice landmarks worth visiting.
+export const STRUCTURE_BLOCKS = new Set([
+  "cobblestone",
+  "mossy_cobblestone",
+  "stone_bricks",
+  "mossy_stone_bricks",
+  "cracked_stone_bricks",
+  "chiseled_stone_bricks",
+  "glass",
+  "glass_pane",
+  "tinted_glass",
+  "torch",
+  "lantern",
+  "soul_lantern",
+  "campfire",
+  "soul_campfire",
+  "chest",
+  "trapped_chest",
+  "barrel",
+  "crafting_table",
+  "furnace",
+  "blast_furnace",
+  "smoker",
+  "bookshelf",
+  "bell",
+  "composter",
+  "hay_block",
+  "ladder",
+  "scaffolding",
+  "prismarine",
+  "prismarine_bricks",
+  "dark_prismarine",
+  "sandstone",
+  "cut_sandstone",
+  "chiseled_sandstone",
+  "red_sandstone",
+  "terracotta",
+  "orange_terracotta",
+  "bricks",
+  "stonecutter",
+  "loom",
+  "smithing_table",
+  "cartography_table",
+  "fletching_table",
+  "grindstone",
+  "anvil",
+]);
+
+export const STRUCTURE_SUFFIXES = Object.freeze([
+  "_planks",
+  "_bricks",
+  "_terracotta",
+  "_wool",
+  "_concrete",
+  "_stained_glass",
+  "_bed",
+  "_door",
+  "_fence",
+  "_fence_gate",
+  "_carpet",
+  "_banner",
+]);
+
+export const CAMPFIRE_BLOCKS = new Set(["campfire", "soul_campfire"]);
+
 // Cooldowns after a completed activity (or a failed attempt), in game ticks.
 export const ACTIVITY_COOLDOWNS = Object.freeze({
   wander: 40,
@@ -412,6 +478,13 @@ export const ACTIVITY_COOLDOWNS = Object.freeze({
   rest: 200,
   hang_around_player: 280,
   greet: 700,
+  cave: 420,
+  landmark: 360,
+  viewpoint: 320,
+  campfire: 360,
+  wander_base: 260,
+  go_home: 420,
+  sleep: 600,
 });
 
 export const ACTIVITY_DEADLINES = Object.freeze({
@@ -421,6 +494,13 @@ export const ACTIVITY_DEADLINES = Object.freeze({
   rest: 760,
   hang_around_player: 640,
   greet: 160,
+  cave: 620,
+  landmark: 480,
+  viewpoint: 460,
+  campfire: 480,
+  wander_base: 400,
+  go_home: 520,
+  sleep: 900,
 });
 
 // Memory limits keep entity dynamic properties compact.
@@ -430,4 +510,9 @@ export const MEMORY_LIMITS = Object.freeze({
   hazards: 4,
   recentLines: 6,
   serializedBytes: 12000,
+  learnedNames: 4,
+  learnedLikes: 12,
+  learnedDislikes: 12,
+  learnedNotes: 10,
+  learnedPlans: 8,
 });

@@ -3,7 +3,7 @@
 // entities, so Player 2 probes the ground ahead, chooses a walkable direction,
 // jumps one-block steps, swims, climbs ladders and recovers from being stuck.
 
-import { system } from "@minecraft/server";
+import { BlockPermutation, system } from "@minecraft/server";
 import {
   HAZARD_BLOCKS,
   LAVA_BLOCKS,
@@ -47,6 +47,27 @@ export function isPassableId(id) {
     if (id.endsWith(suffix)) return true;
   }
   return false;
+}
+
+/** Open a door or fence gate directly ahead so steering can walk through it. */
+function openDoorsAhead(dimension, loc, dirX, dirZ) {
+  try {
+    const length = Math.sqrt(dirX * dirX + dirZ * dirZ) || 1;
+    const aheadX = Math.floor(loc.x + (dirX / length) * 0.9);
+    const aheadZ = Math.floor(loc.z + (dirZ / length) * 0.9);
+    const feetY = Math.floor(loc.y);
+    for (const dy of [0, 1]) {
+      const block = getBlockSafe(dimension, aheadX, feetY + dy, aheadZ);
+      if (!block) continue;
+      const id = shortId(block.typeId);
+      if (!id.endsWith("_door") && !id.endsWith("_fence_gate")) continue;
+      const states = block.permutation.getAllStates();
+      if (!states || states.open_bit === true) continue;
+      block.setPermutation(BlockPermutation.resolve(block.typeId, { ...states, open_bit: true }));
+    }
+  } catch {
+    // Doors are best-effort; steering still jumps and recovers around obstacles.
+  }
 }
 
 export function walkSpeedFor(companion) {
@@ -448,6 +469,7 @@ export class Navigator {
       clamp(hdist / 1.8, 0.5, 1);
     const probe = clamp(hdist - this.arriveRadius * 0.4, 0.4, PROBE_DISTANCE);
 
+    openDoorsAhead(dim, loc, goalX, goalZ);
     const step = this._chooseStep(dim, loc, goalX, goalZ, probe);
     if (!step) {
       this.blockedTicks++;

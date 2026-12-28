@@ -204,6 +204,8 @@ export function startThreatResponse(companion, target, mode, snap, now, options 
     mode: selectedMode,
     isPlayer,
     fromPlayer: Boolean(options.fromPlayer || isPlayer),
+    helpingPlayer: Boolean(options.helpingPlayer),
+    playerName: options.playerName || "",
     startedAt: now,
     nextAttackTick: now + 12,
     nextPlanTick: now,
@@ -221,7 +223,10 @@ export function startThreatResponse(companion, target, mode, snap, now, options 
     selectedMode === "flee" ? `getting away from ${label}` : `standing up to ${label}`;
 
   if (!isPlayer && hasListenerNearby(snap)) {
-    dialogue.sayBroadcast(companion, dialogue.threatLine(companion, selectedMode, label));
+    const line = threat.helpingPlayer
+      ? dialogue.helpLine(companion, threat.playerName || "friend", label)
+      : dialogue.threatLine(companion, selectedMode, label);
+    dialogue.sayBroadcast(companion, line, { minGap: 0 });
     threat.announced = true;
   }
 
@@ -258,11 +263,19 @@ export function finishThreatResponse(companion, status, snap, now) {
   if (status === "victory") {
     if (!threat.isPlayer) {
       recordEvent(companion.memory, "fight", `fought off a ${plainLabel}`, { weight: 1.4 });
+      if (threat.helpingPlayer && threat.playerName) {
+        recordEvent(
+          companion.memory,
+          "help",
+          `helped ${threat.playerName} fight off a ${plainLabel}`,
+          { weight: 1.5 }
+        );
+      }
       bumpStat(companion.memory, "fightsWon");
     }
     companion.state.needs.energy = clamp(companion.state.needs.energy - 5, 0, 100);
     if (hasListenerNearby(snap)) {
-      dialogue.sayBroadcast(companion, dialogue.victoryLine(companion, label));
+      dialogue.sayBroadcast(companion, dialogue.victoryLine(companion, label), { minGap: 10 });
     }
     companion.currentThought = "glad that's over";
   } else if (status === "escaped") {
@@ -279,7 +292,7 @@ export function finishThreatResponse(companion, status, snap, now) {
       bumpStat(companion.memory, "flees");
       companion.state.needs.energy = clamp(companion.state.needs.energy - 7, 0, 100);
       if (hasListenerNearby(snap) && Math.random() < 0.65) {
-        dialogue.sayBroadcast(companion, dialogue.escapeLine(companion, label));
+        dialogue.sayBroadcast(companion, dialogue.escapeLine(companion, label), { minGap: 10 });
       }
       companion.currentThought = "glad to be in one piece";
     }
@@ -361,14 +374,19 @@ export function tickThreatResponse(companion, snap, now) {
         : HOSTILE_DANGER[shortId(target.typeId)] || 1;
     const overCapacity =
       pressure > fightCapacityFor(traits) && now >= (threat.holdGroundUntil || 0);
-    if (health.fraction <= fleeThresholdFor(traits) || overCapacity) {
+    const lowHealth = health.fraction <= fleeThresholdFor(traits);
+    if (lowHealth || overCapacity) {
       threat.mode = "flee";
       threat.nextPlanTick = now;
       threat.fleeFails = 0;
       companion.navigator.stop();
       companion.currentThought = `getting away from ${threat.label}`;
       if (hasListenerNearby(snap)) {
-        dialogue.sayBroadcast(companion, dialogue.threatLine(companion, "flee", threat.label));
+        const line =
+          overCapacity && !lowHealth
+            ? dialogue.overwhelmedLine(companion)
+            : dialogue.threatLine(companion, "flee", threat.label);
+        dialogue.sayBroadcast(companion, line, { minGap: 10 });
       }
     }
   }
@@ -455,7 +473,7 @@ export function tickThreatResponse(companion, snap, now) {
           companion.navigator.stop();
           companion.currentThought = `standing up to ${threat.label}`;
           if (hasListenerNearby(snap)) {
-            dialogue.sayBroadcast(companion, "Fine! No more running!");
+            dialogue.sayBroadcast(companion, "Fine! No more running!", { minGap: 10 });
           }
         } else {
           finishThreatResponse(companion, "safe", snap, now);

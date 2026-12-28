@@ -5,9 +5,11 @@
 
 import {
   getInventoryCount,
+  horizDist,
   hoursSince,
 } from "./util.js";
 import { traitOf } from "./personality.js";
+import { getBedNearHome, getExploreMap } from "./exploration.js";
 
 function reasonFor(id, companion, snap, extra = {}) {
   const t = (name) => traitOf(companion.profile, name);
@@ -35,6 +37,27 @@ function reasonFor(id, companion, snap, extra = {}) {
       return "I feel like being around someone for a bit.";
     case "greet":
       return "I haven't said hello in a while.";
+    case "cave":
+      if (t("bravery") >= 7) return "Dark corners don't bother me. I want to see what's in there.";
+      return "There's a dark little spot nearby and I'm curious about it.";
+    case "landmark":
+      if (extra.label) return `I want a closer look at ${extra.label}.`;
+      return "Something built out there caught my eye.";
+    case "viewpoint":
+      if (extra.sunset) return "The sky's turning — I don't want to miss the sunset.";
+      if (extra.sunrise) return "Morning light like this is worth climbing for.";
+      return "I want to see a bit further than usual.";
+    case "campfire":
+      if (snap.isNight) return "A fire sounds warm right about now.";
+      return "A campfire seems like a good place to pause.";
+    case "wander_base":
+      return "Their place looks like somewhere I'd enjoy poking around.";
+    case "go_home":
+      if (snap.isNight || snap.timeLabel === "dusk") return "Time to get back before it gets any darker.";
+      if (snap.weather === "Thunder") return "I'd rather be home while it storms.";
+      return "I feel like heading back for a bit.";
+    case "sleep":
+      return "It's late and there's a bed waiting at home.";
     default:
       return "It seemed like a good idea.";
   }
@@ -178,6 +201,154 @@ export function scoreActivities(companion, snap, nowTick) {
       score,
       label: `saying hi to ${snap.nearestPlayer.name}`,
       reason: reasonFor("greet", companion, snap),
+    });
+  }
+
+  // --- Exploration map based pastimes --------------------------------------
+  const map = getExploreMap(companion, snap);
+  const home = companion.memory ? companion.memory.home : null;
+  const atHomeDim = Boolean(home && home.dim === snap.dimensionId);
+  const homeDist = atHomeDim ? horizDist(home, snap.location) : Infinity;
+
+  const cave = map && map.caves && map.caves[0];
+  if (available("cave") && cave && needs.energy > 18) {
+    const score =
+      1.5 +
+      t("curiosity") * 1.6 +
+      t("bravery") * 1.0 +
+      t("playfulness") * 0.25 -
+      t("laziness") * 0.7 +
+      needs.curiosity * 0.06 +
+      (snap.timeLabel === "night" ? -1.2 : 0.4) -
+      (snap.health.fraction < 0.7 ? 2.5 : 0);
+    candidates.push({
+      id: "cave",
+      score,
+      label: "checking out a cave mouth",
+      reason: reasonFor("cave", companion, snap),
+    });
+  }
+
+  const landmark = map && map.landmarks && map.landmarks[0];
+  if (available("landmark") && landmark && needs.energy > 12) {
+    const score =
+      2 +
+      t("curiosity") * 1.7 +
+      t("creativity") * 0.5 +
+      t("playfulness") * 0.3 -
+      t("laziness") * 0.6 +
+      needs.curiosity * 0.07 -
+      (snap.isNight && t("bravery") < 6 ? 2.5 : 0);
+    candidates.push({
+      id: "landmark",
+      score,
+      label: `going to look at ${landmark.label}`,
+      reason: reasonFor("landmark", companion, snap, { label: landmark.label }),
+    });
+  }
+
+  const viewpoint = map && map.viewpoints && map.viewpoints[0];
+  if (available("viewpoint") && viewpoint && needs.energy > 10) {
+    const sunset = snap.timeOfDay >= 10800 && snap.timeOfDay < 13400;
+    const sunrise = snap.timeOfDay >= 22600 || snap.timeOfDay < 1100;
+    const score =
+      1.5 +
+      t("curiosity") * 1.0 +
+      t("creativity") * 0.8 +
+      t("playfulness") * 0.3 -
+      t("laziness") * 0.5 +
+      needs.curiosity * 0.04 +
+      (sunset || sunrise ? 5.5 : 0);
+    candidates.push({
+      id: "viewpoint",
+      score,
+      label: sunset
+        ? "going to watch the sunset"
+        : sunrise
+          ? "going to catch the sunrise"
+          : "going to take in the view",
+      reason: reasonFor("viewpoint", companion, snap, { sunset, sunrise }),
+    });
+  }
+
+  const campfire = map && map.campfires && map.campfires[0];
+  if (available("campfire") && campfire && needs.energy > 8) {
+    const score =
+      1.5 +
+      t("laziness") * 0.8 +
+      t("sociability") * 0.4 +
+      (snap.isNight ? 5.0 : 0.5) +
+      (100 - needs.energy) * 0.04 -
+      t("curiosity") * 0.2 +
+      (snap.weather !== "Clear" ? 1.5 : 0);
+    candidates.push({
+      id: "campfire",
+      score,
+      label: "sitting by a campfire",
+      reason: reasonFor("campfire", companion, snap),
+    });
+  }
+
+  const playerBase = map && map.playerBase;
+  if (
+    available("wander_base") &&
+    playerBase &&
+    snap.nearestPlayer &&
+    snap.nearestDist <= 20 &&
+    needs.energy > 8
+  ) {
+    const score =
+      1 +
+      t("sociability") * 1.0 +
+      t("playfulness") * 0.7 +
+      t("mischievousness") * 0.3 -
+      t("laziness") * 0.4;
+    candidates.push({
+      id: "wander_base",
+      score,
+      label: "wandering around the base",
+      reason: reasonFor("wander_base", companion, snap),
+    });
+  }
+
+  if (
+    available("go_home") &&
+    home &&
+    atHomeDim &&
+    homeDist > 7 &&
+    homeDist <= 28 &&
+    needs.energy > 6
+  ) {
+    const dark = snap.isNight || snap.timeLabel === "dusk";
+    const score =
+      1 +
+      (dark ? 4.2 : 0) +
+      t("laziness") * 0.5 +
+      (snap.weather === "Thunder" ? 2.5 : 0) -
+      t("bravery") * 0.15 +
+      (homeDist > 18 ? 1.0 : 0);
+    candidates.push({
+      id: "go_home",
+      score,
+      label: "heading home",
+      reason: reasonFor("go_home", companion, snap),
+    });
+  }
+
+  const bed = snap.isNight && available("sleep") ? getBedNearHome(companion) : null;
+  if (bed && home && atHomeDim && homeDist <= 30 && needs.energy < 86) {
+    const nightProgress = snap.timeOfDay >= 16500 ? 3 : 0;
+    const score =
+      7 +
+      t("laziness") * 0.9 +
+      (100 - needs.energy) * 0.2 +
+      nightProgress -
+      (snap.health.fraction < 0.5 ? 3 : 0);
+    candidates.push({
+      id: "sleep",
+      score,
+      label: "going to sleep at home",
+      reason: reasonFor("sleep", companion, snap),
     });
   }
 

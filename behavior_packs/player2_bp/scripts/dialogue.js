@@ -2,7 +2,7 @@
 // memory, traits, time of day) and a short recent-line history so the same line
 // does not come up twice in a row.
 
-import { world } from "@minecraft/server";
+import { system, world } from "@minecraft/server";
 import { COLORS } from "./config.js";
 import { flavorOf, traitOf } from "./personality.js";
 import {
@@ -13,6 +13,12 @@ import {
   pickRandom,
 } from "./util.js";
 
+// Lines recently spoken by any companion. Keeps a group of companions from
+// echoing the same sentence at the same time.
+const globalRecentLines = [];
+const MAX_GLOBAL_RECENT = 16;
+let lastAnyBroadcastTick = -1000;
+
 function format(line, vars) {
   return String(line).replace(/\{(\w+)\}/g, (match, key) =>
     key in vars ? String(vars[key]) : match
@@ -20,14 +26,20 @@ function format(line, vars) {
 }
 
 /**
- * Choose a line that is not in the companion's recent history, remember it, and
- * fill in placeholders. Falls back to clearing just the matching pool if every
- * line has been used recently.
+ * Choose a line that is not in the companion's recent history (and, where
+ * possible, not just said by another companion), remember it, and fill in
+ * placeholders. Falls back to clearing just the matching pool if every line
+ * has been used recently.
  */
 export function pickLine(companion, lines, vars = {}) {
   if (!Array.isArray(lines) || lines.length === 0) return "";
   const recent = companion.recentLines || (companion.recentLines = []);
-  let available = lines.filter((line) => !recent.includes(line));
+  let available = lines.filter(
+    (line) => !recent.includes(line) && !globalRecentLines.includes(line)
+  );
+  if (available.length === 0) {
+    available = lines.filter((line) => !recent.includes(line));
+  }
   if (available.length === 0) {
     for (const line of lines) {
       const index = recent.indexOf(line);
@@ -38,8 +50,38 @@ export function pickLine(companion, lines, vars = {}) {
   const chosen = pickRandom(available);
   recent.push(chosen);
   while (recent.length > 6) recent.shift();
+  globalRecentLines.push(chosen);
+  while (globalRecentLines.length > MAX_GLOBAL_RECENT) globalRecentLines.shift();
   if (typeof companion.markDirty === "function") companion.markDirty("state");
   return format(chosen, vars);
+}
+
+/** Remember a line the companion has just said without choosing from a pool. */
+export function rememberLine(companion, line) {
+  if (!line) return;
+  const recent = companion.recentLines || (companion.recentLines = []);
+  recent.push(line);
+  while (recent.length > 6) recent.shift();
+  globalRecentLines.push(line);
+  while (globalRecentLines.length > MAX_GLOBAL_RECENT) globalRecentLines.shift();
+  if (typeof companion.markDirty === "function") companion.markDirty("state");
+}
+
+/** Display name for a player: the name they told the companion, else their account name. */
+export function playerDisplayName(companion, player) {
+  try {
+    const playerId = player && player.id ? player.id : "";
+    const learned =
+      companion && companion.memory && companion.memory.learned
+        ? companion.memory.learned
+        : null;
+    if (playerId && learned && learned.names && learned.names[playerId]) {
+      return learned.names[playerId];
+    }
+  } catch {
+    // Fall back to the account name.
+  }
+  return player && player.name ? player.name : "friend";
 }
 
 function nearbyPlayers(companion) {
@@ -78,8 +120,18 @@ export function sendTo(companion, line, player) {
 }
 
 /** Send a line to every player close enough to hear it. */
-export function sayBroadcast(companion, line) {
+export function sayBroadcast(companion, line, options = {}) {
   if (!line) return "";
+  const now = system.currentTick;
+  const minGap = options.minGap === undefined ? 45 : Number(options.minGap) || 0;
+  if (companion.lastBroadcastTick !== undefined && now - companion.lastBroadcastTick < minGap) {
+    return "";
+  }
+  if (now - lastAnyBroadcastTick < 25 && minGap > 0) {
+    return "";
+  }
+  companion.lastBroadcastTick = now;
+  lastAnyBroadcastTick = now;
   companion.lastSpoken = line;
   const text = `${COLORS.name}<${companion.profile.name}>${COLORS.reset} ${line}`;
   for (const player of nearbyPlayers(companion)) {
@@ -176,11 +228,16 @@ function pickGreetingPool(companion, snap) {
   return Math.random() < 0.35 ? GREETINGS.generic : bucket;
 }
 
-export function sayGreeting(companion, player, snap) {
-  const line = pickLine(companion, pickGreetingPool(companion, snap), {
-    player: player && player.name ? player.name : "friend",
+export function greetingLine(companion, player, snap, nameOverride) {
+  const name = nameOverride || playerDisplayName(companion, player);
+  return pickLine(companion, pickGreetingPool(companion, snap), {
+    player: name,
   });
-  return sayBroadcast(companion, line);
+}
+
+export function sayGreeting(companion, player, snap) {
+  const line = greetingLine(companion, player, snap);
+  return sayBroadcast(companion, line, { minGap: 30 });
 }
 
 // ---------------------------------------------------------------------------
@@ -675,3 +732,193 @@ export function moodSummaryForDebug(companion) {
     clamp(needs.social, 0, 100)
   )}, curiosity ${Math.round(clamp(needs.curiosity, 0, 100))}`;
 }
+
+// ---------------------------------------------------------------------------
+// Reactions to other events and the newer pastimes
+// ---------------------------------------------------------------------------
+
+export function helpLine(companion, playerName, targetLabel) {
+  const label = friendlyArticleName(targetLabel);
+  return pickLine(companion, [
+    "Hang on, {player}! I'm coming for that {threat}!",
+    "Hey — leave {player} alone, {threat}!",
+    "I've got your back, {player}!",
+    "Nice try, {threat}. I'm helping {player}.",
+    "Two against one now, {threat}!",
+  ], { player: playerName || "friend", threat: friendlyName(label.replace(/^an?\s+/i, "")) });
+}
+
+export function overwhelmedLine(companion) {
+  return pickLine(companion, [
+    "There are too many of them — I'm backing off!",
+    "This is getting out of hand! Falling back!",
+    "I can't take them all! Give me some room!",
+    "Nope, too many! I'm getting out of here!",
+  ]);
+}
+
+export function explosionLine(companion) {
+  return pickLine(companion, [
+    "Whoa! What was that?!",
+    "Did something just blow up?",
+    "That was loud! Everyone in one piece?",
+    "Boom! I felt that in my boots.",
+    "Okay. Nobody surprise me like that again.",
+  ]);
+}
+
+export function weatherLine(companion, weather) {
+  if (weather === "Thunder") {
+    return pickLine(companion, [
+      "Thunder! I don't love standing out in the open during this.",
+      "That sky sounds angry. Maybe I should find some cover.",
+      "Lightning out here? I'll keep my head down.",
+      "A storm's rolling in. Loud one, too.",
+    ]);
+  }
+  return pickLine(companion, [
+    "It's raining. I like the sound the drops make on the leaves.",
+    "Rain's starting. Not a bad day for it, honestly.",
+    "Oh, it's raining now. Hope the clouds stick around a bit.",
+    "Rain. My hair's going to be a mess. More of a mess.",
+    "Feels like rain. I don't mind it much.",
+  ]);
+}
+
+export function playerDeathLine(companion, playerName) {
+  return pickLine(companion, [
+    "No — {player}!",
+    "{player}? Oh no. I'll remember where this happened.",
+    "I saw it. I'm sorry, {player}. I'll be more careful out here.",
+    "That's a hard thing to watch. Rest easy, {player}.",
+    "{player}! Wait... they're gone.",
+  ], { player: playerName || "friend" });
+}
+
+export function fallLine(companion) {
+  return pickLine(companion, [
+    "Whoa—! That drop was bigger than it looked.",
+    "Oof. Gravity wins again.",
+    "I'm fine! Mostly. That was a long way down.",
+    "That's going to bruise tomorrow.",
+    "Ack! Should have looked before I stepped.",
+  ]);
+}
+
+export function lavaLine(companion) {
+  return pickLine(companion, [
+    "Hot hot hot! Lava! Move!",
+    "Ow! That was lava. Not doing that again.",
+    "Too close to the lava — backing up!",
+    "Now I know why the ground was glowing.",
+  ]);
+}
+
+export function caveEnterLine(companion) {
+  return pickLine(companion, [
+    "There's a cave opening nearby. I want a look while the sun's out.",
+    "Dark hole in the ground? I'm curious. Just a quick look.",
+    "Going to peek into that cave for a minute.",
+    "I keep wondering what's down there. Let's find out.",
+  ]);
+}
+
+export function caveLine(companion) {
+  return pickLine(companion, [
+    "It's dark and it echoes down here. Interesting, though.",
+    "Hear that? Little drips. Caves have their own soundtrack.",
+    "A torch makes all the difference down here.",
+    "I wouldn't want to get lost in here. Good thing I'm careful.",
+    "Not too deep this time. Curiosity satisfied, mostly.",
+  ]);
+}
+
+export function landmarkLine(companion, label) {
+  return pickLine(companion, [
+    "Would you look at {label}. Someone put work into this.",
+    "I had to come see {label} up close.",
+    "{label}? I didn't expect that out here.",
+    "This is why I wander. You find {label}.",
+    "Huh. {label}. I'm impressed, honestly.",
+  ], { label: label || "this place" });
+}
+
+export function viewpointLine(companion, kind) {
+  if (kind === "sunset") {
+    return pickLine(companion, [
+      "Look at that sky. Worth climbing up here for.",
+      "The sun's going down. Everything looks warm for a minute.",
+      "I don't want to miss this. Look at the colours.",
+      "This is my favourite part of the day. Right here.",
+    ]);
+  }
+  if (kind === "sunrise") {
+    return pickLine(companion, [
+      "The sun's coming up. New day, same interesting world.",
+      "First light. I'm glad I got up for this.",
+      "Look — morning. Everything starts over.",
+      "That's a good sunrise. Worth being awake for.",
+    ]);
+  }
+  return pickLine(companion, [
+    "Nice view from up here. You can see for ages.",
+    "I like high places. The world makes more sense from up here.",
+    "Good spot. Quiet, open, and nobody bothering me.",
+    "Just taking in the view for a minute.",
+    "You can see the whole area from here. Neat.",
+  ]);
+}
+
+export function campfireLine(companion) {
+  return pickLine(companion, [
+    "A crackling fire. I'm staying by this for a minute.",
+    "Warm little fire. Just what I needed.",
+    "Nothing to do but watch the flames for a bit.",
+    "Campfire. My feet are grateful already.",
+    "I could sit by a fire like this all evening.",
+  ]);
+}
+
+export function sleepLine(companion) {
+  return pickLine(companion, [
+    "It's late. I'm turning in at home.",
+    "Time to sleep. The night can sort itself out without me.",
+    "Bedtime. Everything's safer in the morning.",
+    "I'm tired enough to actually sleep for once.",
+  ]);
+}
+
+export function wakeLine(companion) {
+  return pickLine(companion, [
+    "Morning. That was a proper sleep.",
+    "Up again. Feeling much better.",
+    "Sun's up. Time to see what the day's got.",
+    "I slept like a stone. Ready to go.",
+  ]);
+}
+
+export function baseWanderLine(companion) {
+  return pickLine(companion, [
+    "Just poking around near your place for a bit. Looks like home.",
+    "I like your base. Quiet, sturdy, and there's room to wander.",
+    "Walking around your build. Don't mind me.",
+    "This place has your mark on it. I'm just looking around.",
+  ]);
+}
+
+export function goHomeLine(companion) {
+  return pickLine(companion, [
+    "I'm heading back home for a while.",
+    "Time to go home. I'll keep an eye on things there.",
+    "Back to my spot. I won't be far.",
+    "I'm going to settle in at home for a bit.",
+  ]);
+}
+
+export function sleepNoBedLine(companion) {
+  return pickLine(companion, [
+    "I'd sleep if I had a proper bed to go to.",
+    "No bed of mine yet. I'll just rest where I am.",
+  ]);
+}
+

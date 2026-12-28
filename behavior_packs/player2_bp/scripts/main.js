@@ -70,6 +70,14 @@ class CompanionManager {
     return this.companions.get(id);
   }
 
+  all() {
+    const result = [];
+    for (const companion of this.companions.values()) {
+      if (companion && !companion.disposed) result.push(companion);
+    }
+    return result;
+  }
+
   /** Pick up companions that loaded without an event and retire stale handles. */
   reconcile() {
     for (const name of DIMENSIONS) {
@@ -275,6 +283,14 @@ safeSubscribe(world.afterEvents.entityDie, (event) => {
   try {
     if (event && event.deadEntity && event.deadEntity.typeId === COMPANION_ID) {
       manager.forgetRemoved(event.deadEntity.id, COMPANION_ID);
+    } else if (event && event.deadEntity && event.deadEntity.typeId === "minecraft:player") {
+      for (const companion of manager.all()) {
+        try {
+          companion.onPlayerDied(event.deadEntity);
+        } catch {
+          // One companion failing must not stop the others from reacting.
+        }
+      }
     }
   } catch {
     // Ignore.
@@ -286,11 +302,39 @@ safeSubscribe(world.afterEvents.entityDie, (event) => {
 safeSubscribe(world.afterEvents.entityHurt, (event) => {
   try {
     const hurt = event && event.hurtEntity;
-    if (!hurt || hurt.typeId !== COMPANION_ID) return;
-    const companion = manager.get(hurt.id) || manager.adopt(hurt);
-    if (companion) companion.onHurt(event);
+    if (!hurt) return;
+    if (hurt.typeId === COMPANION_ID) {
+      const companion = manager.get(hurt.id) || manager.adopt(hurt);
+      if (companion) companion.onHurt(event);
+      return;
+    }
+    if (hurt.typeId === "minecraft:player") {
+      for (const companion of manager.all()) {
+        try {
+          companion.onPlayerHurt(event);
+        } catch {
+          // Ignore individual failures.
+        }
+      }
+    }
   } catch {
     // A failed reaction must never take down the ticking runtime.
+  }
+});
+
+safeSubscribe(world.afterEvents.explosion, (event) => {
+  try {
+    if (!event || !event.location) return;
+    const dimId = event.dimension && event.dimension.id ? event.dimension.id : null;
+    for (const companion of manager.all()) {
+      try {
+        companion.onExplosion(event.location, dimId);
+      } catch {
+        // Ignore individual failures.
+      }
+    }
+  } catch {
+    // Explosion events are optional.
   }
 });
 

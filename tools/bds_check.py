@@ -195,7 +195,7 @@ def main():
             "compression-threshold": "1",
             "content-log-console-output-enabled": "true",
             "content-log-file-enabled": "true",
-            "content-log-level": "info",
+            "content-log-level": "verbose",
         },
     )
 
@@ -223,15 +223,27 @@ def main():
         return 1
 
     time.sleep(4)
+    server.send("summon minecraft:zombie 0 100 0")
+    time.sleep(2)
     server.send("summon player2:companion 0 100 0")
     time.sleep(3)
     server.send("testfor @e[type=player2:companion]")
     time.sleep(3)
+    server.send("testfor @e[type=minecraft:zombie]")
+    time.sleep(2)
     server.send("list")
     time.sleep(2)
     server.stop()
 
     lines = server.log()
+    for name in sorted(os.listdir(BDS_DIR)):
+        if name.lower().startswith("contentlog") and name.endswith(".txt"):
+            print("=== Content log %s ===" % name, flush=True)
+            try:
+                with open(os.path.join(BDS_DIR, name), "r", encoding="utf-8", errors="replace") as handle:
+                    print(handle.read()[-6000:], flush=True)
+            except OSError:
+                pass
     interesting = [
         line
         for line in lines

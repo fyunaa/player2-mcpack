@@ -9,8 +9,26 @@ single-player prototype with identity, personality, perception, utility-based
 decisions, basic autonomous activities, self-defence, contextual interaction
 dialogue and persistent memories.
 
+## Quick start
+
+1. Download [`Player2.mcaddon`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2.mcaddon)
+   from the [latest release](https://github.com/fyunaa/player2-mcpack/releases/latest)
+   and open it with Minecraft. Both packs install together.
+2. Create a world (or edit an existing one) and switch on **Player 2** under
+   Behavior Packs. Minecraft turns on the matching resource pack with it. No
+   experiments are needed.
+3. Enter the world. The first time you join, a Player 2 companion is placed next
+   to you, introduces itself in chat and starts living on its own. No spawn egg or
+   command is required.
+4. To talk, look at it and tap **Interact** (right-click on PC) and pick a question
+   from the form.
+
 ## What is in this build
 
+- **One-step arrival**: the first player to enter a world with the packs active
+  gets a Player 2 placed nearby automatically (once per world), with a chat hint on
+  how to talk to them. The creative spawn egg and `/summon player2:companion`
+  still work whenever you want another.
 - **Custom entity**: `player2:companion`, a humanoid with a custom model and
   textures, a generated spawn egg, an always-visible name tag, and custom
   **idle**, **walk**, **run** and **greet** animations.
@@ -54,7 +72,9 @@ a full memory graph with preferences/goals, and the companion journal UI.
 
 ## Requirements
 
-- Minecraft Bedrock Edition **1.26.10 or newer** (current Bedrock releases).
+- Minecraft Bedrock Edition **1.21.90 or newer** (the stable Script API 2.0.0
+  modules were released in 1.21.90; the add-on is built and smoke-tested against
+  the current 1.26 releases).
 - No experimental toggles are required.
 - The behavior pack uses the stable Script API modules `@minecraft/server` 2.0.0
   and `@minecraft/server-ui` 2.0.0.
@@ -77,9 +97,10 @@ Every push builds ready-to-install packages and attaches them to the
   — the behavior and resource packs separately, if you prefer to install each
   one on its own.
 
-After importing, edit your world and activate the Player 2 behavior pack and
-resource pack (Minecraft usually enables the resource pack automatically,
-because the behavior pack depends on it). No experiments are needed.
+After importing, edit or create a world and switch on the **Player 2** behavior
+pack (its resource pack is switched on with it). No experiments are needed. On
+first join, Player 2 is placed next to you automatically, so nothing else has to
+be done to start playing.
 
 The behavior pack depends on the resource pack UUID and the resource pack depends
 on the behavior pack UUID, so Minecraft keeps the pair together.
@@ -115,14 +136,14 @@ on every Script API module, before the release is updated.
 
 ## Using Player 2
 
-1. Create or load a single-player world with the packs enabled.
-2. In Creative, find the **Player 2 Spawn Egg** in the spawn egg group, or run
-   `/summon player2:companion` where you want it to appear.
-3. Spawn it on solid ground. The chat announces its name, the name tag appears
-   above its head, and it starts deciding for itself.
-4. To talk, look at it and right-click on PC, or tap the **Interact** prompt on
-   touch controls. Choose a question from the form.
-5. Leave it alone and watch: it will wander, inspect nearby things, gather
+1. Create or load a world with the Player 2 packs switched on.
+2. The first time you join that world, Player 2 appears on solid ground a couple
+   of blocks away, with a join message and a hint in chat. If you want another
+   companion, find the **Player 2 Spawn Egg** in the Creative inventory or run
+   `/summon player2:companion` (cheats on) where you want it to appear.
+3. To talk, look at a companion and tap the **Interact** prompt on touch controls
+   (right-click on PC). Choose a question from the form.
+4. Leave it alone and watch: it will wander, inspect nearby things, gather
    exposed logs or ores, head home to rest, trail near you when it feels social,
    wave and say hello, and defend itself or flee from hostile mobs.
 
@@ -133,7 +154,7 @@ through interaction, but it chooses its own activities.
 
 | Module | Responsibility |
 | --- | --- |
-| `scripts/main.js` | Entry point. Adopts loaded companions, subscribes to lifecycle/damage/interaction events, reconciles missed loads, and ticks every companion from one interval. |
+| `scripts/main.js` | Entry point. Adopts loaded companions, places the first companion beside the first player to join, subscribes to lifecycle/damage/interaction events, reconciles missed loads, and ticks every companion from one interval. |
 | `scripts/companion.js` | One instance per NPC: profile/memory/state loading, cadence scheduling, needs drift, look behaviour, threat/activity orchestration, persistence. |
 | `scripts/config.js` | Tuning, trait names, names, block tables, mob danger table, cooldowns, limits. |
 | `scripts/util.js` | Math, vector, block, entity, inventory and safe-call helpers. |
@@ -302,10 +323,11 @@ this checklist after installing the packs:
 
 1. World loads with no script errors in the Content Log; both packs are active
    and no experiments are enabled.
-2. Spawn Player 2 in Creative or with `/summon player2:companion`. Its spawn egg
-   is present; its custom model and blue name tag appear; a join message shows
-   its rolled name.
-3. Spawn it again or in another location: names and traits vary, and each spawn
+2. Join the world for the first time: Player 2 should appear a couple of blocks
+   away, announce its rolled name in chat, and wear the blue name tag; its custom
+   model is visible. The spawn egg is present in Creative and
+   `/summon player2:companion` works too.
+3. Spawn another or join a new world: names and traits vary, and each companion
    has its own profile.
 4. Stand nearby and wait: it greets you with the wave animation, or wanders and
    looks at nearby animals/sights. Interact repeatedly and confirm dialogue

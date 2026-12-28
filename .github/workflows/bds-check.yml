@@ -15,10 +15,16 @@ jobs:
         run: |
           set -e
           mkdir -p bds
-          curl --http1.1 --retry 5 --retry-delay 3 --retry-all-errors -fsSL -o bds.zip https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip
+          url=https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip
+          echo "probe:"
+          curl -4 --http1.1 --connect-timeout 15 --max-time 40 -A "Mozilla/5.0" -sS -r 0-1023 -o /dev/null -w "http=%{http_code} size=%{size_download} time=%{time_total}\n" "$url" || true
+          echo "download:"
+          curl -4 --http1.1 --connect-timeout 20 --max-time 420 --speed-time 45 --speed-limit 2000 \
+            --retry 2 --retry-delay 3 -A "Mozilla/5.0" -fL -o bds.zip "$url"
+          ls -la bds.zip
           unzip -q bds.zip -d bds
           chmod +x bds/bedrock_server
-          ls bds
+          ls bds | head -30
 
       - name: Run smoke test
         run: python3 tools/bds_check.py

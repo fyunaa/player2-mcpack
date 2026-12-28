@@ -44,21 +44,22 @@ jobs:
       - name: Publish release with add-on files
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Player 2 v1.0.0
+          tag_name: v1.0.1
+          name: Player 2 v1.0.1
           fail_on_unmatched_files: true
           body: |
-            Player 2 is an autonomous humanoid companion for Minecraft Bedrock Edition who lives in the world with his own name, traits, needs, memories and decisions.
+            Download `Player2.mcaddon`, open it with Minecraft, switch on Player 2 on your world, and play. Player 2 arrives next to you automatically the first time you enter the world.
 
-            ## Install
-            1. Download `Player2.mcaddon` and open it with Minecraft (on iOS/iPadOS open the downloaded file from the Files app or tap it in Safari; on Android open it from Downloads; on Windows double-click it). It installs both packs at once.
-            2. Edit your world and activate the Player 2 Behavior Pack and Resource Pack. No experiments are needed.
-            3. Find the Player 2 Spawn Egg in Creative or run `/summon player2:companion` on solid ground.
-            4. Use the Interact prompt (right-click on PC) to talk to it.
+            ## Setup
+            1. Tap `Player2.mcaddon` above and open it with Minecraft (on iOS/iPadOS open it from the Files app or tap it in Safari; on Android open it from Downloads; on Windows double-click it). Both packs install together.
+            2. Create a world (or edit your world) and switch on **Player 2** under Behavior Packs. The resource pack is switched on with it. No experiments are needed.
+            3. Enter the world. Player 2 is placed beside you, says hello in chat and starts living on their own. Look at them and tap **Interact** (right-click on PC) to talk.
 
-            `Player2-BP.mcpack` and `Player2-RP.mcpack` are the behavior and resource packs separately if you prefer to install each on its own.
+            Updating from 1.0.0: open this new file. If an existing world does not pick up the update, re-select Player 2 in that world's Behavior Packs or create a new world.
 
-            Requires Minecraft Bedrock Edition 1.26.10 or newer.
+            Want more than one? The **Player 2 Spawn Egg** is in the Creative inventory, and `/summon player2:companion` also works. `Player2-BP.mcpack` and `Player2-RP.mcpack` are the two packs separately for manual installs.
+
+            Requires Minecraft Bedrock Edition 1.21.90 or newer.
           files: |
             build/Player2.mcaddon
             build/Player2-BP.mcpack

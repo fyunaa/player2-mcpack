@@ -1,5 +1,5 @@
 {
-  "format_version": "1.26.10",
+  "format_version": "1.21.90",
   "minecraft:entity": {
     "description": {
       "identifier": "player2:companion",
@@ -48,8 +48,6 @@
         "always_show": true
       },
       "minecraft:persistent": {},
-      "minecraft:pushable_by_entity": {},
-      "minecraft:pushable_by_block": {},
       "minecraft:conditional_bandwidth_optimization": {},
       "minecraft:behavior.float": {
         "priority": 0

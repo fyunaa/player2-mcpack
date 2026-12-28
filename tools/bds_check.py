@@ -8,6 +8,8 @@ player2:companion is registered, summonable and that its script runtime loads.
 
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
@@ -47,33 +49,63 @@ def set_server_properties(path, overrides):
 
 
 class Server:
+    """Runs BDS behind a pseudo-terminal so its output is never buffered."""
+
     def __init__(self):
         self.output = []
         self.lock = threading.Lock()
         self.process = None
+        self.fd = None
         self.reader = None
+        self.pending = b""
 
     def start(self):
         exe = os.path.join(BDS_DIR, "bedrock_server")
         env = dict(os.environ)
         env["LD_LIBRARY_PATH"] = "." + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        master, slave = pty.openpty()
         self.process = subprocess.Popen(
             [exe],
             cwd=BDS_DIR,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
             env=env,
         )
+        os.close(slave)
+        self.fd = master
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
-    def _read(self):
-        for line in self.process.stdout:
+    def _emit(self, raw):
+        text = raw.decode("utf-8", errors="replace").rstrip("\r")
+        if text:
             with self.lock:
-                self.output.append(line.rstrip("\n"))
+                self.output.append(text)
+
+    def _read(self):
+        while True:
+            try:
+                ready, _, _ = select.select([self.fd], [], [], 0.5)
+            except (OSError, ValueError):
+                break
+            if ready:
+                try:
+                    data = os.read(self.fd, 4096)
+                except OSError:
+                    data = b""
+                if not data:
+                    break
+                self.pending += data
+                while b"\n" in self.pending:
+                    line, self.pending = self.pending.split(b"\n", 1)
+                    self._emit(line)
+            elif self.process.poll() is not None:
+                break
+        if self.pending:
+            self._emit(self.pending)
+            self.pending = b""
 
     def wait_for(self, text, timeout):
         deadline = time.time() + timeout
@@ -90,15 +122,14 @@ class Server:
     def send(self, command):
         with self.lock:
             self.output.append(">>> " + command)
-        self.process.stdin.write(command + "\n")
-        self.process.stdin.flush()
+        try:
+            os.write(self.fd, (command + "\n").encode("utf-8"))
+        except OSError:
+            pass
 
     def stop(self, timeout=45):
         if self.process.poll() is None:
-            try:
-                self.send("stop")
-            except Exception:
-                pass
+            self.send("stop")
             try:
                 self.process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -106,6 +137,11 @@ class Server:
                 self.process.wait(timeout=10)
         if self.reader:
             self.reader.join(timeout=5)
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
 
     def log(self):
         with self.lock:
@@ -156,32 +192,30 @@ def main():
             "allow-cheats": "true",
             "online-mode": "false",
             "white-list": "false",
-            "content-log-file-enabled": "true",
-            "content-log-console-output-enabled": "true",
             "compression-threshold": "1",
         },
     )
 
-    print("=== Phase 1: generate world ===")
+    print("=== Phase 1: generate world ===", flush=True)
     server = Server()
     server.start()
     if not server.wait_for("Server started", 180):
-        print("Server failed to start during phase 1")
-        print("\n".join(server.log()[-80:]))
+        print("Server failed to start during phase 1", flush=True)
+        print("\n".join(server.log()[-80:]), flush=True)
         server.stop(timeout=10)
         return 1
     time.sleep(2)
     server.stop()
-    print("\n".join(line for line in server.log() if "player2" in line.lower() or "error" in line.lower()))
+    print("phase 1 finished", flush=True)
 
     write_world_packs(bp_entry, rp_entry)
 
-    print("=== Phase 2: load packs and summon companion ===")
+    print("=== Phase 2: load packs and summon companion ===", flush=True)
     server = Server()
     server.start()
     if not server.wait_for("Server started", 180):
-        print("Server failed to start during phase 2")
-        print("\n".join(server.log()[-120:]))
+        print("Server failed to start during phase 2", flush=True)
+        print("\n".join(server.log()[-120:]), flush=True)
         server.stop(timeout=10)
         return 1
 
@@ -214,8 +248,8 @@ def main():
             )
         )
     ]
-    print("=== Interesting server output ===")
-    print("\n".join(interesting))
+    print("=== Interesting server output ===", flush=True)
+    print("\n".join(interesting), flush=True)
 
     joined = "\n".join(lines)
     failures = []
@@ -235,13 +269,13 @@ def main():
     if "player2:companion" not in lowered:
         failures.append("no mention of player2:companion in server output")
 
-    print("=== Full server log (last 120 lines) ===")
-    print("\n".join(lines[-120:]))
+    print("=== Full server log (last 120 lines) ===", flush=True)
+    print("\n".join(lines[-120:]), flush=True)
 
     if failures:
-        print("FAILURES: " + ", ".join(failures))
+        print("FAILURES: " + ", ".join(failures), flush=True)
         return 1
-    print("BDS SMOKE TEST PASSED")
+    print("BDS SMOKE TEST PASSED", flush=True)
     return 0
 
 

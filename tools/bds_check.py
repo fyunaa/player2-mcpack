@@ -53,19 +53,46 @@ HARNESS_MANIFEST = {
 
 HARNESS_SCRIPT = """import { system, world } from "@minecraft/server";
 
+function findGround(dim) {
+  for (let y = 100; y >= 20; y--) {
+    const block = dim.getBlock({ x: 0, y: y, z: 0 });
+    if (!block) continue;
+    const id = String(block.typeId);
+    if (id !== "minecraft:air" && !id.includes("water") && !id.includes("leaves")) return y + 1;
+  }
+  return 70;
+}
+
+function checkCompanion() {
+  const dim = world.getDimension("overworld");
+  const companions = dim.getEntities({ type: "player2:companion" });
+  console.warn("[P2TEST] companions in world: " + companions.length);
+  for (const entity of companions) {
+    let profile = "none";
+    try {
+      const raw = entity.getDynamicProperty("player2:profile");
+      profile = typeof raw === "string" ? raw : String(raw);
+    } catch (error) {
+      profile = "error " + error;
+    }
+    console.warn("[P2TEST] companion nametag=" + entity.nameTag + " profile=" + profile);
+  }
+}
+
 let attempts = 0;
 const timer = system.runInterval(() => {
   attempts++;
   const dim = world.getDimension("overworld");
+  const y = findGround(dim);
   const jobs = [
-    ["minecraft:zombie", 0.5],
+    ["minecraft:pig", 0.5],
     ["player2:companion", 2.5],
   ];
   let pending = 0;
   for (const [id, x] of jobs) {
     try {
-      const entity = dim.spawnEntity(id, { x: x, y: 80, z: 0.5 });
-      console.warn("[P2TEST] spawned " + id + " -> " + (entity ? entity.typeId : "null"));
+      const entity = dim.spawnEntity(id, { x: x, y: y, z: 0.5 });
+      console.warn("[P2TEST] spawned " + id + " -> " + (entity ? entity.typeId : "null") + " at y=" + y);
       if (entity) entity.addTag("p2test");
     } catch (error) {
       const text = String(error);
@@ -79,6 +106,7 @@ const timer = system.runInterval(() => {
   if (!pending || attempts >= 15) {
     if (pending) console.warn("[P2TEST] gave up: chunk never loaded");
     system.clearRun(timer);
+    if (!pending) system.runTimeout(checkCompanion, 140);
   }
 }, 20);
 """
@@ -295,10 +323,10 @@ def main():
 
     time.sleep(1)
     server.send("execute in overworld run tickingarea add 0 70 0 15 70 15 p2test")
-    time.sleep(10)
+    time.sleep(14)
     for command in (
         "testfor @e[type=player2:companion]",
-        "testfor @e[type=minecraft:zombie]",
+        "testfor @e[type=minecraft:pig]",
         "testfor @e[tag=p2test]",
         "list",
     ):
@@ -335,8 +363,10 @@ def main():
         failures.append("script could not spawn player2:companion")
     if "[p2test] spawned player2:companion" not in lowered:
         failures.append("script did not confirm spawning player2:companion")
-    if "[p2test] spawned minecraft:zombie" not in lowered:
-        failures.append("script harness did not run or could not spawn the control zombie")
+    if "[p2test] spawned minecraft:pig" not in lowered:
+        failures.append("script harness did not run or could not spawn the control pig")
+    if "profile={" not in lowered:
+        failures.append("Player 2 runtime did not adopt the spawned companion (no profile stored)")
 
     print("=== Server commands ===", flush=True)
     for line in lines:

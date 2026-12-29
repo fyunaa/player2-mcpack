@@ -40,37 +40,45 @@ jobs:
             build/Player2.mcaddon
             build/Player2-BP.mcpack
             build/Player2-RP.mcpack
+            build/Player2-v1.1.1.mcaddon
+            build/Player2-BP-v1.1.1.mcpack
+            build/Player2-RP-v1.1.1.mcpack
 
       - name: Publish release with add-on files
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: Player 2 v1.1.0
+          tag_name: v1.1.1
+          name: Player 2 v1.1.1
           fail_on_unmatched_files: true
           body: |
-            Download `Player2.mcaddon`, open it with Minecraft, switch on Player 2 on your world, and play. Player 2 arrives next to you automatically the first time you enter the world.
+            **Download `Player2-v1.1.1.mcaddon` below** — the file name has the version in it so you can tell it is the new one.
 
             ## Setup
-            1. Tap `Player2.mcaddon` above and open it with Minecraft (on iOS/iPadOS open it from the Files app or tap it in Safari; on Android open it from Downloads; on Windows double-click it). Both packs install together.
-            2. Create a world (or edit your world) and switch on **Player 2** under Behavior Packs. The resource pack is switched on with it. No experiments are needed.
+            1. Tap `Player2-v1.1.1.mcaddon` above and open it with Minecraft (on iOS/iPadOS open it from the Files app or tap it in Safari; on Android open it from Downloads; on Windows double-click it). Both packs install together. If you have an older `Player2.mcaddon` in your Downloads, delete it first so you do not open the old one by mistake.
+            2. Edit your world, open **Behavior Packs**, switch on **Player 2** (if it was already on, switch it off and back on once so the world picks up the new version). The resource pack is switched on with it. No experiments are needed.
             3. Enter the world. Player 2 is placed beside you and starts living on their own.
 
-            ## New in 1.1.0
-            - **Gather, craft and build:** companions chop wood, mine stone and ores with the right pickaxe, hunt animals when food is low, turn logs into planks and sticks, craft torches, campfires and better tools, and build their own campfires, lookouts, walls and little shelters.
-            - **Farm, cook and fish:** they till soil and plant, harvest and water crops at home, cook raw food on campfires, eat when tired, stock nearby chests, and find quiet water spots to fish (with the occasional surprise on the line).
-            - **Friendship, not following:** a bond grows through gifts, sharing food when you are hurt, playing games, chatting and adventuring together. Friends give better gifts, comment on what you are holding, and invite you to sunsets, campfires and views. Answer them in chat — "sure", "coming" and the like — and they notice.
-            - **Games and adventures:** races, hide-and-seek (as seeker or hider, with warm/cold hints) and shared expeditions where they follow you, light dark places with torches and keep watch. Ask for a game in chat ("race you", "let's play hide and seek", "go on an expedition") or let them suggest one.
-            - **Goals and growth:** each companion picks personal goals (see a sunset, explore a cave, catch a fish, build something, become friends), works toward them, and celebrates when they finish. Memories, places and preferences fade gently over time, and likes/dislikes shape what they say and gift.
-            - **Companion journal:** interact with a companion and tap **Open journal** to see their traits, mood, current goal, bond, likes and grouped memories — and rename them, adjust a trait or reset them with confirmation.
+            You have the new version if interacting with a companion shows a sixth button, **Open journal**, and it talks, crafts, builds, farms, fishes, plays games and makes friends.
 
-            Everything from 1.0.2 is still here: free-text chat, caves, landmarks, viewpoints, sunsets, campfires, beds, and threat reactions.
+            ## New in 1.1.1
+            Same add-on as 1.1.0, re-released with a new version number and a versioned file name so you can be sure which file is the latest:
+            - **Gather, craft and build:** chop wood, mine stone and ores with the right pickaxe, hunt animals when food is low, turn logs into planks and sticks, craft torches, campfires and better tools, and build campfires, lookouts, walls and little shelters.
+            - **Farm, cook and fish:** till soil, plant, harvest and water crops at home, cook raw food on campfires, eat when tired, store surplus in nearby chests, and fish at quiet water spots.
+            - **Friendship, not following:** a bond grows through gifts, sharing food when you are hurt, playing games, chatting and adventuring together. Friends give better gifts, comment on what you are holding, and invite you to sunsets, campfires and views — answer "sure" or "coming" in chat.
+            - **Games and adventures:** races (with the odd mischievous head start and rematches after a loss), hide-and-seek with hints, and shared expeditions with torches and watchfulness. Ask in chat: "race you", "let's play hide and seek", "go on an expedition", "play a game".
+            - **Goals and growth:** each companion picks personal goals (see a sunset, explore a cave, catch a fish, build something, become friends), works toward them, and celebrates when they finish. Memories and preferences fade gently over time.
+            - **Companion journal:** interact and tap **Open journal** for traits, mood, current activity, goal, bond, likes and grouped memories — plus rename, adjust traits and reset with confirmation.
+            - Free-text chat from 1.0.2, caves, landmarks, viewpoints, sunsets, campfires, beds and threat reactions are all still here.
 
-            Updating from an older version: open this new file. If an existing world does not pick up the update, re-select Player 2 in that world's Behavior Packs or create a new world.
+            Updating an existing world: after installing, edit the world, turn the Player 2 behavior pack off and on again (or create a new world). If it still behaves like the old version, make sure you opened `Player2-v1.1.1.mcaddon` and not an older file.
 
-            The **Player 2 Spawn Egg** is in the Creative inventory, and `/summon player2:companion` also works. `Player2-BP.mcpack` and `Player2-RP.mcpack` are the two packs separately for manual installs.
+            The **Player 2 Spawn Egg** is in the Creative inventory, and `/summon player2:companion` also works. `Player2-v1.1.1.mcaddon` is the add-on (both packs at once); the `-BP` and `-RP` files are the two packs separately for manual installs. `Player2.mcaddon` is the same file under a stable name for automatic links.
 
             Requires Minecraft Bedrock Edition 1.21.90 or newer.
           files: |
+            build/Player2-v1.1.1.mcaddon
             build/Player2.mcaddon
+            build/Player2-BP-v1.1.1.mcpack
             build/Player2-BP.mcpack
+            build/Player2-RP-v1.1.1.mcpack
             build/Player2-RP.mcpack

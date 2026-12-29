@@ -2,9 +2,12 @@
 """Validate the Player 2 packs and package them for Minecraft Bedrock.
 
 Outputs:
-  build/Player2.mcaddon    - behavior pack + resource pack (both install at once)
-  build/Player2-BP.mcpack  - behavior pack only
-  build/Player2-RP.mcpack  - resource pack only
+  build/Player2.mcaddon         - behavior pack + resource pack (both install at once)
+  build/Player2-BP.mcpack       - behavior pack only
+  build/Player2-RP.mcpack       - resource pack only
+  build/Player2-v<version>.mcaddon, build/Player2-BP-v<version>.mcpack and
+  build/Player2-RP-v<version>.mcpack - the same archives with the pack version
+  in their names, so the newest download is easy to recognise.
 
 Usage:
   python3 tools/build_mcpack.py          # validate, then build the archives
@@ -14,6 +17,7 @@ Usage:
 import json
 import os
 import re
+import shutil
 import sys
 import zipfile
 
@@ -395,6 +399,20 @@ def build():
         (RP_PACK_PATH, len(rp_entries)),
     ):
         print("built %s (%d files, %d bytes)" % (path, count, os.path.getsize(path)))
+
+    # Versioned copies make it obvious in a phone's Downloads folder which file
+    # is the newest one, since the stable names never change between releases.
+    bp_manifest = load_json(os.path.join(BP_DIR, "manifest.json"), [])
+    version = ".".join(str(part) for part in (bp_manifest or {}).get("header", {}).get("version", []))
+    if version:
+        for source, template in (
+            (ADDON_PATH, os.path.join(BUILD_DIR, "Player2-v%s.mcaddon")),
+            (BP_PACK_PATH, os.path.join(BUILD_DIR, "Player2-BP-v%s.mcpack")),
+            (RP_PACK_PATH, os.path.join(BUILD_DIR, "Player2-RP-v%s.mcpack")),
+        ):
+            target = template % version
+            shutil.copyfile(source, target)
+            print("built %s (%d bytes)" % (target, os.path.getsize(target)))
 
 
 def main(argv):

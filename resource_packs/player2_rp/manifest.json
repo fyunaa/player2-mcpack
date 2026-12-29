@@ -4,7 +4,7 @@
     "name": "Player 2 Resource Pack",
     "description": "Humanoid model, custom idle, walk, run and greet animations, and textures for Player 2.",
     "uuid": "2d9e5a61-7c3b-4f18-a0e2-8b4d6c1f9a27",
-    "version": [1, 1, 0],
+    "version": [1, 1, 1],
     "min_engine_version": [1, 21, 90]
   },
   "modules": [
@@ -12,13 +12,13 @@
       "description": "Player 2 visuals",
       "type": "resources",
       "uuid": "7b3f1c84-5e2a-4d6b-9c0f-4a8e2d6b1c35",
-      "version": [1, 1, 0]
+      "version": [1, 1, 1]
     }
   ],
   "dependencies": [
     {
       "uuid": "8f0c2b92-6a1f-4d9b-9f6b-2f8b6a1c3d10",
-      "version": [1, 1, 0]
+      "version": [1, 1, 1]
     }
   ]
 }

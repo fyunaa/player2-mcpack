@@ -11,18 +11,22 @@ dialogue and persistent memories.
 
 ## Quick start
 
-1. Download [`Player2.mcaddon`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2.mcaddon)
+1. Download [`Player2-v1.1.1.mcaddon`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2-v1.1.1.mcaddon)
    from the [latest release](https://github.com/fyunaa/player2-mcpack/releases/latest)
-   and open it with Minecraft. Both packs install together.
+   and open it with Minecraft. Both packs install together. The file name
+   includes the version so you can tell it apart from older downloads; if an old
+   `Player2.mcaddon` is still in your Downloads folder, delete it first.
 2. Create a world (or edit an existing one) and switch on **Player 2** under
-   Behavior Packs. Minecraft turns on the matching resource pack with it. No
-   experiments are needed.
+   Behavior Packs. If the pack was already switched on in an existing world,
+   switch it off and back on once so the world picks up the update. Minecraft
+   turns on the matching resource pack with it. No experiments are needed.
 3. Enter the world. The first time you join, a Player 2 companion is placed next
    to you, introduces itself in chat and starts living on its own. No spawn egg or
    command is required.
 4. To talk, look at it and tap **Interact** (right-click on PC), then tap
    **Say something…** to type anything you want to say. The quick buttons for
-   status, mood, hi and goodbye are still there.
+   status, mood, hi and goodbye are still there, along with **Open journal**.
+   Seeing the **Open journal** button means you are running v1.1.1.
 
 ## What is in this build
 
@@ -114,7 +118,7 @@ dialogue and persistent memories.
 
 The earlier roadmap items — tools and blueprints, farming and fishing,
 progression mining, gifts and relationships, shared games, evolving goals and
-the companion journal — are all included in v1.1.0.
+the companion journal — are all included in v1.1.1.
 
 ## Requirements
 
@@ -132,21 +136,24 @@ the companion journal — are all included in v1.1.0.
 Every push builds ready-to-install packages and attaches them to the
 [latest release](https://github.com/fyunaa/player2-mcpack/releases/latest):
 
-- [`Player2.mcaddon`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2.mcaddon)
-  — installs both packs at once. Download it on your phone or computer and open
-  it with Minecraft (on iOS/iPadOS, open the downloaded file from the Files app
-  or tap it in Safari; on Android, open it from Downloads; on Windows,
+- [`Player2-v1.1.1.mcaddon`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2-v1.1.1.mcaddon)
+  — installs both packs at once, with the version in the file name so the
+  newest file is easy to spot. [`Player2.mcaddon`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2.mcaddon)
+  is the same file under a stable name. Download it on your phone or computer
+  and open it with Minecraft (on iOS/iPadOS, open the downloaded file from the
+  Files app or tap it in Safari; on Android, open it from Downloads; on Windows,
   double-click it).
-- [`Player2-BP.mcpack`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2-BP.mcpack)
+- [`Player2-BP-v1.1.1.mcpack`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2-BP-v1.1.1.mcpack)
   and
-  [`Player2-RP.mcpack`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2-RP.mcpack)
+  [`Player2-RP-v1.1.1.mcpack`](https://github.com/fyunaa/player2-mcpack/releases/latest/download/Player2-RP-v1.1.1.mcpack)
   — the behavior and resource packs separately, if you prefer to install each
   one on its own.
 
 After importing, edit or create a world and switch on the **Player 2** behavior
-pack (its resource pack is switched on with it). No experiments are needed. On
-first join, Player 2 is placed next to you automatically, so nothing else has to
-be done to start playing.
+pack (its resource pack is switched on with it). If an existing world already
+had the pack switched on, switch it off and back on once so the world picks up
+the new version. No experiments are needed. On first join, Player 2 is placed
+next to you automatically, so nothing else has to be done to start playing.
 
 The behavior pack depends on the resource pack UUID and the resource pack depends
 on the behavior pack UUID, so Minecraft keeps the pair together.
